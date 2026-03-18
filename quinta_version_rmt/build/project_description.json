@@ -1,7 +1,7 @@
 {
     "version":            "1.1",
     "project_name":       "quinta_version_rmt",
-    "project_version":    "83ef9d0",
+    "project_version":    "42b9619-dirty",
     "project_path":       "C:/Users/Asus/OneDrive/Documentos/Spin_coater_for_microfluidics/quinta_version_rmt",
     "idf_path":           "C:/Espressif/frameworks/esp-idf-v5.3.1",
     "build_dir":          "C:/Users/Asus/OneDrive/Documentos/Spin_coater_for_microfluidics/quinta_version_rmt/build",
