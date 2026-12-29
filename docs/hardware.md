@@ -27,6 +27,10 @@ Pending: costs, suppliers, chuck and enclosure drawings, and STL files.
 
 ## ESP32 connections
 
+![Wiring diagram](img/wiring.png)
+
+The signal pins are the ones defined in the firmware. The diagram does not show the buzzer supply pin.
+
 | Function | GPIO | Notes |
 |---|---|---|
 | ESC signal | 18 | DShot600 over RMT |

@@ -1,6 +1,6 @@
 # Figures
 
-The six PNG figures are generated with `python tools/generate_figures.py`. `pi_tuner_v1.jpg` is a MATLAB screenshot.
+The seven PNG figures are generated with `python tools/generate_figures.py`. `pi_tuner_v1.jpg` is a MATLAB screenshot.
 
 ## Photos to add
 

@@ -230,8 +230,55 @@ def fig_loop():
     save(fig, "control_loop.png")
 
 
+def fig_wiring():
+    """Signal wiring; the pins are the ones defined in firmware/main."""
+    fig, ax = canvas(9.4, 6.2, 116, 76)
+    box(ax, 46, 10, 24, 60, "", fc="#e9f2fd", ec=BLUE)
+    ax.text(58, 67.4, "ESP32-WROOM-32", ha="center", va="center", fontsize=9.5, fontweight="bold")
+
+    def pin(y, left, gpio, name, x_mod, col=GRAY):
+        """One wire between the ESP32 edge and the module edge."""
+        x_esp = 46 if left else 70
+        ax.plot([x_esp, x_mod], [y, y], color=col, lw=1.4)
+        ax.text(x_esp + (1 if left else -1), y, gpio, ha="left" if left else "right", va="center", fontsize=8.5)
+        ax.text(x_mod + (-1 if left else 1), y, name, ha="right" if left else "left", va="center", fontsize=8.5)
+
+    def module(x, y, h, title, w=26, **k):
+        box(ax, x, y, w, h, "", **k)
+        ax.text(x + w / 2, y + h - 2.6, title, ha="center", va="center", fontsize=9.5, fontweight="bold")
+
+    module(2, 50, 20, "Optical sensor (30 slots)", fc="#fef1ea", ec=ORANGE)
+    pin(62, True, "3V3", "VCC", 28); pin(57, True, "GPIO 32", "OUT", 28, ORANGE); pin(52.5, True, "GND", "GND", 28)
+    # pull-up and filter on the sensor line
+    ax.plot([34, 34], [62, 61], color=GRAY, lw=1.2); ax.plot([34, 34], [58, 57], color=GRAY, lw=1.2)
+    ax.add_patch(plt.Rectangle((33.2, 58), 1.6, 3, fc="white", ec=GRAY, lw=1.2)); ax.text(35.4, 59.5, "4.7 kΩ", fontsize=8, va="center", color=GRAY)
+    ax.plot([34, 34], [57, 55.2], color=GRAY, lw=1.2); ax.plot([34, 34], [54.4, 52.5], color=GRAY, lw=1.2)
+    for y in (55.2, 54.4):
+        ax.plot([32.7, 35.3], [y, y], color=GRAY, lw=1.4)
+    ax.text(35.9, 54.8, "1 nF", fontsize=8, va="center", color=GRAY)
+    for y in (62, 57, 52.5):
+        ax.plot(34, y, "o", color=GRAY, ms=3.5)
+
+    module(2, 15, 27, "KY-040 knob")
+    for y, g, n in ((35, "GPIO 25", "CLK"), (31, "GPIO 26", "DT"), (27, "GPIO 27", "SW"), (23, "3V3", "+"), (19, "GND", "GND")):
+        pin(y, True, g, n, 28)
+
+    module(88, 50, 20, "SH1107 OLED (0x3C)")
+    for y, g, n in ((64, "GPIO 21", "SDA"), (60, "GPIO 22", "SCL"), (56, "3V3", "VCC"), (52, "GND", "GND")):
+        pin(y, False, g, n, 88)
+    module(88, 33, 13, "Active buzzer")
+    pin(39.5, False, "GPIO 23", "I/O", 88); pin(35.5, False, "GND", "GND", 88)
+    module(88, 14, 14, "F45A ESC (AM32)")
+    pin(21.5, False, "GPIO 18", "signal (DShot600)", 88, BLUE); pin(17, False, "GND", "GND", 88)
+    box(ax, 84, 1, 14, 8, "11.1 V supply\n(3 A limit)", fs=8.5); box(ax, 101, 1, 14, 8, "BLDC motor", fs=8.5)
+    arrow(ax, (94, 9), (94, 14)); arrow(ax, (108, 14), (108, 9))
+    ax.text(109, 11.5, "3 phases", fontsize=8, va="center", color=GRAY)
+    box(ax, 50, 0.5, 16, 5.5, "5 V over USB", fs=8.5); arrow(ax, (58, 6), (58, 10))
+    save(fig, "wiring.png")
+
+
 if __name__ == "__main__":
     IMG.mkdir(parents=True, exist_ok=True)
     cs = load_runs()
-    fig_system(); fig_loop(); fig_static(); fig_runs(cs); fig_stability(cs); fig_control()
+    fig_system(); fig_loop(); fig_wiring(); fig_static(); fig_runs(cs); fig_stability(cs); fig_control()
     table(cs)
