@@ -15,7 +15,7 @@
 | Speed sensor | Slotted optocoupler | 1 |
 | Encoder disc | 30 slots, resin printed and painted black | 1 |
 | Resistor | 4.7 kΩ (sensor pull-up to 3.3 V) | 1 |
-| Capacitor | 1 nF (sensor filter) | 1 |
+| Capacitor | 1 nF (sensor filter, between the output and 3.3 V) | 1 |
 | Resistor | 47 Ω (in series with the buzzer signal) | 1 |
 | Motor supply | 11.1 V, 3 A limit | 1 |
 | ESP32 supply | 5 V over USB | 1 |
@@ -35,7 +35,7 @@ The signal pins are the ones defined in the firmware. The supply pins come from 
 | Function | GPIO | Notes |
 |---|---|---|
 | ESC signal | 18 | DShot600 over RMT |
-| Optical sensor | 32 | MCPWM capture; 4.7 kΩ pull-up to 3.3 V and 1 nF to GND |
+| Optical sensor | 32 | MCPWM capture; 4.7 kΩ pull-up and 1 nF in parallel, both to 3.3 V |
 | OLED SDA | 21 | I2C, address 0x3C, 400 kHz; module powered at 5 V |
 | OLED SCL | 22 | |
 | Knob CLK | 25 | quadrature read by PCNT |
@@ -50,15 +50,9 @@ The signal pins are the ones defined in the firmware. The supply pins come from 
 
 ## Schematic
 
-![Schematic, version 1](img/schematic.png)
+![Schematic](img/schematic.png)
 
 [Full sheet](img/schematic_full.png). `U2` is the optical sensor, `ENC` the knob, `DS` the display and `BUZ` the buzzer. `VCC` is 3.3 V.
-
-> [!WARNING]
-> Version 1 of the schematic does not match the firmware in one connection, and differs from the wiring diagram in another:
->
-> - **Buzzer:** the `S_B` net goes to pin 23 of the board, which is TX (GPIO 1, the serial output). The firmware drives the buzzer from **GPIO 23**, which is pin 21 of the board. Connect `S_B` to IO23.
-> - **Capacitor C2:** it is drawn between the sensor output and 3.3 V. The wiring diagram shows it between the sensor output and GND.
 
 ## ESC configuration (AM32)
 
@@ -70,7 +64,7 @@ The signal pins are the ones defined in the firmware. The supply pins come from 
 | Running brake level | 10 |
 | Brake on stop | off |
 | Sinusoidal startup | off |
-| Motor KV | 1260 |
+| Motor KV | 1260 (closest option to the 1250 KV motor) |
 | Poles | 14 |
 | Timing | 15° |
 | Stuck rotor protection | on |

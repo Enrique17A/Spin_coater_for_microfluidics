@@ -249,15 +249,16 @@ def fig_wiring():
 
     module(2, 50, 20, "Optical sensor (30 slots)", fc="#fef1ea", ec=ORANGE)
     pin(62, True, "3V3", "VCC", 28); pin(57, True, "GPIO 32", "OUT", 28, ORANGE); pin(52.5, True, "GND", "GND", 28)
-    # pull-up and filter on the sensor line
-    ax.plot([34, 34], [62, 61], color=GRAY, lw=1.2); ax.plot([34, 34], [58, 57], color=GRAY, lw=1.2)
-    ax.add_patch(plt.Rectangle((33.2, 58), 1.6, 3, fc="white", ec=GRAY, lw=1.2)); ax.text(35.4, 59.5, "4.7 kΩ", fontsize=8, va="center", color=GRAY)
-    ax.plot([34, 34], [57, 55.2], color=GRAY, lw=1.2); ax.plot([34, 34], [54.4, 52.5], color=GRAY, lw=1.2)
-    for y in (55.2, 54.4):
-        ax.plot([32.7, 35.3], [y, y], color=GRAY, lw=1.4)
-    ax.text(35.9, 54.8, "1 nF", fontsize=8, va="center", color=GRAY)
-    for y in (62, 57, 52.5):
-        ax.plot(34, y, "o", color=GRAY, ms=3.5)
+    # pull-up and filter capacitor, both between the sensor output and 3.3 V
+    for x in (30.3, 40.2):
+        ax.plot([x, x], [57, 62], color=GRAY, lw=1.2)
+        ax.plot([x, x], [57, 62], "o", color=GRAY, ms=3.5)
+    ax.add_patch(plt.Rectangle((29.5, 58), 1.6, 3, fc="white", ec=GRAY, lw=1.2, zorder=3))
+    ax.add_patch(plt.Rectangle((38.9, 59.1), 2.6, 0.8, fc="white", ec="none", zorder=3))
+    for y in (59.1, 59.9):
+        ax.plot([38.9, 41.5], [y, y], color=GRAY, lw=1.4, zorder=4)
+    ax.text(31.6, 59.5, "4.7 kΩ", fontsize=8, va="center", color=GRAY)
+    ax.text(42.0, 59.5, "1 nF", fontsize=8, va="center", color=GRAY)
 
     module(2, 15, 27, "KY-040 knob")
     for y, g, n in ((35, "GPIO 25", "CLK"), (31, "GPIO 26", "DT"), (27, "GPIO 27", "SW"), (23, "3V3", "+"), (19, "GND", "GND")):
