@@ -1,0 +1,70 @@
+SET),boot:0x17 (SPI_FAST_FLASH_BOOT)
+configsip: 0, SPIWP:0xee
+clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00,wp_drv:0x00
+mode:DIO, clock div:2
+load:0x3fff0040,len:6272
+load:0x40078000,len:15824
+load:0x40080400,len:3988
+entry 0x40080644
+I (27) boot: ESP-IDF v6.1 2nd stage bootloader
+I (27) boot: compile time Nov 23 2026 16:52:57
+I (28) boot: Multicore bootloader
+I (29) boot: chip revision: v3.1
+I (31) boot.esp32: SPI Speed      : 40MHz
+I (35) boot.esp32: SPI Mode       : DIO
+I (39) boot.esp32: SPI Flash Size : 2MB
+I (42) boot: Enabling RNG early entropy source...
+I (47) boot: Partition Table:
+I (49) boot: ## Label            Usage          Type ST Offset   Length
+I (56) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (62) boot:  1 phy_init         RF data          01 01 0000f000 00001000
+I (69) boot:  2 factory          factory app      00 00 00010000 00100000
+I (75) boot: End of partition table
+I (79) esp_image: segment 0: paddr=00010020 vaddr=3f400020 size=08e74h ( 36468) map
+I (99) esp_image: segment 1: paddr=00018e9c vaddr=3ffb0000 size=02994h ( 10644) load
+I (103) esp_image: segment 2: paddr=0001b838 vaddr=40080000 size=047e0h ( 18400) load
+I (111) esp_image: segment 3: paddr=00020020 vaddr=400d0020 size=0f968h ( 63848) map
+I (134) esp_image: segment 4: paddr=0002f990 vaddr=400847e0 size=06d74h ( 28020) load
+I (146) esp_image: segment 5: paddr=0003670c vaddr=50000000 size=00028h (    40) load
+I (152) boot: Loaded app from partition at offset 0x10000
+I (152) boot: Disabling RNG early entropy source...
+I (164) cpu_start: Multicore app
+I (172) cpu_start: GPIO 3 and 1 are used as console UART I/O pins
+I (173) cpu_start: Pro cpu start user code
+I (173) cpu_start: cpu freq: 160000000 Hz
+I (175) app_init: Application information:
+I (178) app_init: Project name:     Prueba_ctrl_caracterizado
+I (184) app_init: App version:      14e08bb-dirty
+I (188) app_init: Compile time:     Nov 23 2026 16:52:35
+I (193) app_init: ELF file SHA256:  27ffd40d3...
+I (198) app_init: ESP-IDF:          v6.1
+I (201) efuse_init: Min chip rev:     v0.0
+I (205) efuse_init: Max chip rev:     v3.99
+I (209) efuse_init: Chip rev:         v3.1
+I (213) heap_init: Initializing. RAM available for dynamic allocation:
+I (219) heap_init: At 3FFAE6E0 len 00001920 (6 KiB): DRAM
+I (224) heap_init: At 3FFB3488 len 0002CB78 (178 KiB): DRAM
+I (230) heap_init: At 3FFE0440 len 00003AE0 (14 KiB): D/IRAM
+I (235) heap_init: At 3FFE4350 len 0001BCB0 (111 KiB): D/IRAM
+I (240) heap_init: At 4008B554 len 00014AAC (82 KiB): IRAM
+W (247) spi_flash: Detected boya flash chip but using generic driver. For optimal functionality, enable `SPI_FLASH_SUPPORT_BOYA_CHIP` in menuconfig
+I (259) spi_flash: detected chip: generic
+I (262) spi_flash: flash io: dio
+W (265) spi_flash: Detected size(4096k) larger than the size in the binary image header(2048k). Using the size in the binary image header.
+I (279) main_task: Started on CPU0
+I (279) main_task: Calling app_main()
+I (279) SPIN: Armando ESC...
+# ctrl Ts_ms=10 Kp=0.3337 Ki=1.2119 thr=[50,720] rpm_method=rev median3=1
+# Receta: 10 pasos
+#  paso 0: 1000 rpm, 500 rpm/s, 6000 ms
+#  paso 1: 500 rpm, 300 rpm/s, 6000 ms
+#  paso 2: 300 rpm, 200 rpm/s, 6000 ms
+#  paso 3: 176 rpm, 100 rpm/s, 8000 ms
+#  paso 4: 800 rpm, 500 rpm/s, 6000 ms
+#  paso 5: 1500 rpm, 1000 rpm/s, 6000 ms
+#  paso 6: 2500 rpm, 1000 rpm/s, 6000 ms
+#  paso 7: 3182 rpm, 500 rpm/s, 8000 ms
+#  paso 8: 2000 rpm, 2000 rpm/s, 6000 ms
+#  paso 9: 0 rpm, 1000 rpm/s, 2000 ms
+I (3309) main_task: Returned from app_main()
+# fin de receta (modo final: STOP)

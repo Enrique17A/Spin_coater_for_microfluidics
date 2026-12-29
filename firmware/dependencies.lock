@@ -1,0 +1,21 @@
+dependencies:
+  espressif/esp_lcd_sh1107:
+    component_hash: 04b223f56e8d5d784d8a14037911a327ba7a14cdb508ff63611d953122a14b17
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.2.0
+  idf:
+    source:
+      type: idf
+    version: 6.1.0
+direct_dependencies:
+- espressif/esp_lcd_sh1107
+- idf
+manifest_hash: 9ef08a099185a1eff00aea5ad76e911e9c90465ac5682e7af768c7a4b135086b
+target: esp32
+version: 3.0.0

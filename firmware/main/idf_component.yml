@@ -1,0 +1,4 @@
+## Componentes que se descargan solos al compilar (igual que en el ejemplo i2c_oled)
+dependencies:
+  idf: ">=5.0"
+  espressif/esp_lcd_sh1107: "^1"
