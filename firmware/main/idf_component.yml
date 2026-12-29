@@ -1,4 +1,4 @@
-## Componentes que se descargan solos al compilar (igual que en el ejemplo i2c_oled)
+## Components downloaded automatically at build time (same as in the i2c_oled example)
 dependencies:
   idf: ">=5.0"
   espressif/esp_lcd_sh1107: "^1"

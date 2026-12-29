@@ -1,15 +1,16 @@
 /*
- * spin_coater.c — Interfaz del spin coater: OLED SH1107 + perilla con botón + programas guardados
+ * spin_coater.c — Spin coater interface: SH1107 OLED + knob with button + stored programs
  *
- * Uso:
- *   - Girar la perilla: moverse por el menú.  Pulsar: editar el valor (girar cambia, pulsar confirma,
- *     mantener pulsado cancela).
- *   - Programa P1..P3 (se guardan en flash), cada uno con 1..5 pasos: rpm, aceleración y tiempo.
- *   - INICIAR -> pantalla de confirmación (NO / SI) -> el motor arranca, sube en rampa, mantiene el
- *     tiempo de cada paso, frena y queda en standby.
- *   - Durante el giro, pulsar la perilla = PARAR (frena y se detiene).
+ * Use:
+ *   - Turn the knob: move through the menu.  Press: edit the value (turn to change, press to confirm,
+ *     press and hold to cancel).
+ *   - Programs P1..P3 (stored in flash), each with 1..5 steps: rpm, acceleration and time.
+ *   - INICIAR (start) -> confirmation screen (NO / SI) -> the motor starts, ramps up, holds each step
+ *     for its time, brakes and goes to standby.
+ *   - While spinning, pressing the knob = STOP (brakes and stops).
  *
- * El control de velocidad está en motor_ctrl.c; aquí solo se le pasan programas y se lee su estado.
+ * Speed control lives in motor_ctrl.c; this file only passes programs to it and reads its state.
+ * On-screen text is in Spanish.
  */
 #include <stdio.h>
 #include <string.h>
@@ -24,19 +25,19 @@
 #include "display.h"
 #include "knob.h"
 
-/* ============================ OPCIONES ============================ */
-#define BUZZER_GPIO         23        // zumbador activo (opcional). -1 = no instalado
+/* ============================= OPTIONS ============================ */
+#define BUZZER_GPIO         23        // active buzzer (optional). -1 = not installed
 #define UI_PERIOD_MS        20
-#define REFRESH_RUN_MS      200       // refresco de la pantalla durante el giro
+#define REFRESH_RUN_MS      200       // display refresh while spinning
 #define REFRESH_IDLE_MS     500
 #define N_PROGS             3
 
 static const char *TAG = "UI";
 
-/* ============================ PROGRAMAS =========================== */
+/* ============================ PROGRAMS ============================ */
 static program_t s_progs[N_PROGS];
-static int s_cur = 0;          // programa seleccionado
-static int s_edit_step = 0;    // paso que se está editando
+static int s_cur = 0;          // selected program
+static int s_edit_step = 0;    // step being edited
 
 static const program_t DEFAULT_PROGS[N_PROGS] = {
     { .n_steps = 1, .step = { { 1000, 500, 30 } } },
@@ -85,9 +86,9 @@ static void prog_save(int i)
     nvs_close(h);
 }
 
-/* ============================ ZUMBADOR ============================ */
+/* ============================= BUZZER ============================= */
 #if BUZZER_GPIO >= 0
-static int s_beep_left = 0;        // medios ciclos que faltan
+static int s_beep_left = 0;        // half cycles left
 static int64_t s_beep_t = 0;
 #endif
 
@@ -114,16 +115,16 @@ static void beep_update(int64_t now)
 #endif
 }
 
-/* =========================== INTERFAZ ============================= */
+/* ============================ INTERFACE =========================== */
 typedef enum { IT_PROG = 0, IT_NSTEPS, IT_STEP, IT_RPM, IT_ACC, IT_TIME, IT_START, IT_COUNT } item_t;
 typedef enum { UI_MENU, UI_EDIT, UI_CONFIRM, UI_RUN, UI_RESULT, UI_FAULT } ui_state_t;
 
 static ui_state_t s_ui = UI_MENU;
-static int  s_sel = IT_RPM;            // ítem seleccionado en el menú
-static int  s_confirm_yes = 0;         // 0 = NO, 1 = SI
-static program_t s_backup;             // para cancelar una edición
+static int  s_sel = IT_RPM;            // selected menu item
+static int  s_confirm_yes = 0;         // 0 = NO, 1 = SI (yes)
+static program_t s_backup;             // used to cancel an edit
 static int  s_backup_cur, s_backup_step;
-static motor_status_t s_last;          // último estado leído
+static motor_status_t s_last;          // last state read
 static uint32_t s_result_ms = 0;
 static bool s_result_aborted = false;
 static motor_fault_t s_result_fault = FLT_NONE;
@@ -155,7 +156,7 @@ static void edit_apply(int d, bool fast)
     case IT_NSTEPS: {
         int old = p->n_steps;
         int n = clampi(old + d, 1, PROG_MAX_STEPS);
-        for (int i = old; i < n; i++) p->step[i] = p->step[i - 1];   // pasos nuevos = copia del anterior
+        for (int i = old; i < n; i++) p->step[i] = p->step[i - 1];   // new steps = copy of the previous one
         p->n_steps = (uint8_t)n;
         if (s_edit_step >= n) s_edit_step = n - 1;
         break;
@@ -179,7 +180,7 @@ static void edit_apply(int d, bool fast)
     }
 }
 
-/* --------------------------- Pantallas --------------------------- */
+/* ---------------------------- Screens ---------------------------- */
 static void draw_header(const char *left, const char *right)
 {
     display_fill_rect(0, 0, DISP_W, 11, true);
@@ -252,7 +253,7 @@ static void draw_confirm(void)
     snprintf(buf, sizeof(buf), "Total aprox %s", t);
     display_text_center(88, buf, 1, false);
 
-    // Opciones NO / SI
+    // NO / SI options
     const int y = 104, w = 44, h = 20;
     for (int i = 0; i < 2; i++) {
         int x = i == 0 ? 10 : 74;
@@ -304,7 +305,7 @@ static void draw_run(const motor_status_t *s)
     }
     display_text_right(126, 76, buf, 1, false);
 
-    // Barra de progreso del tiempo del paso
+    // Progress bar for the step time
     display_rect(0, 88, DISP_W, 8, true);
     if (s->hold_total_ms > 0) {
         uint32_t f = s->phase == PH_BRAKE ? 126 : (uint32_t)(126ULL * s->hold_ms / s->hold_total_ms);
@@ -359,7 +360,7 @@ static void draw_msg_overlay(void)
     display_text_center(58, s_msg, 1, false);
 }
 
-/* --------------------------- Lógica ------------------------------ */
+/* ---------------------------- Logic ------------------------------ */
 static void ui_task(void *arg)
 {
     int64_t last_draw = 0;
@@ -393,10 +394,10 @@ static void ui_task(void *arg)
 
         case UI_EDIT:
             if (d) edit_apply(d, fast);
-            if (btn == BTN_SHORT) {                 // confirmar
+            if (btn == BTN_SHORT) {                 // confirm
                 if (s_sel != IT_STEP) prog_save(s_cur);
                 s_ui = UI_MENU;
-            } else if (btn == BTN_LONG) {           // cancelar
+            } else if (btn == BTN_LONG) {           // cancel
                 s_cur = s_backup_cur;
                 s_progs[s_cur] = s_backup;
                 s_edit_step = s_backup_step;
@@ -446,7 +447,7 @@ static void ui_task(void *arg)
             break;
         }
 
-        /* ---- Dibujo (en esta tarea, nunca en el lazo de control) ---- */
+        /* ---- Drawing (in this task, never in the control loop) ---- */
         bool has_msg = now < s_msg_until;
         int period = (s_ui == UI_RUN || s_ui == UI_FAULT) ? REFRESH_RUN_MS : REFRESH_IDLE_MS;
         if (dirty || now - last_draw >= (int64_t)period * 1000) {
@@ -492,7 +493,7 @@ void app_main(void)
 
     knob_init();
     progs_load();
-    motor_init();                 // ~3 s armando el ESC (throttle 0)
+    motor_init();                 // ~3 s arming the ESC (throttle 0)
 
     ESP_LOGI(TAG, "Listo. Programa P%d", s_cur + 1);
     xTaskCreatePinnedToCore(ui_task, "ui", 4096, NULL, 2, NULL, 0);

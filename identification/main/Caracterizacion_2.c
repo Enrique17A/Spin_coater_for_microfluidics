@@ -1,25 +1,25 @@
 /*
- * Caracterizacion.c — Identificación en lazo abierto del spin coater
+ * Caracterizacion.c — Open-loop identification of the spin coater
  *
- *   ESP32 (ESP-IDF v5.x) + ESC DShot600 (RMT) + encoder óptico (MCPWM capture)
+ *   ESP32 (ESP-IDF v5.x) + DShot600 ESC (RMT) + optical encoder (MCPWM capture)
  *
- * Arquitectura:
- *   - esp_timer 1 kHz          -> refresca la trama DShot (el ESC necesita tramas continuas)
- *   - MCPWM capture (ISR)      -> sella cada flanco del encoder con el timer de captura (80 MHz)
- *   - esp_timer cada SAMPLE_MS -> despierta sample_task (prioridad alta): mide rpm, avanza el
- *                                 perfil de throttle y encola un registro. Este mismo esqueleto
- *                                 será luego tu lazo PID.
- *   - log_task (prioridad baja)-> imprime los registros por UART (printf no toca la temporización)
+ * Architecture:
+ *   - 1 kHz esp_timer          -> refreshes the DShot frame (the ESC needs continuous frames)
+ *   - MCPWM capture (ISR)      -> timestamps every encoder edge with the capture timer (80 MHz)
+ *   - esp_timer every SAMPLE_MS -> wakes sample_task (high priority): measures rpm, advances the
+ *                                 throttle profile and queues a record. This same skeleton
+ *                                 later becomes the PID loop.
+ *   - log_task (low priority)  -> prints the records over UART (printf does not affect the timing)
  *
- * Formato de salida (lo filtra capture.py):
- *   # comentario / metadatos
- *   H,k,t_us,seg,thr,rpm,edges        encabezado
+ * Output format (filtered by capture.py):
+ *   # comment / metadata
+ *   H,k,t_us,seg,thr,rpm,edges        header
  *   D,<k>,<t_us>,<seg>,<thr>,<rpm>,<edges>
  *   END,<drops>
  *
- * Convención temporal (ZOH, la que asume iddata en MATLAB):
- *   rpm[k] = velocidad medida en t[k]   (promedio de los flancos ocurridos en (t[k-1], t[k]])
- *   thr[k] = throttle aplicado en t[k]  (se mantiene hasta t[k+1])
+ * Time convention (ZOH, as assumed by iddata in MATLAB):
+ *   rpm[k] = speed measured at t[k]     (average over the edges in (t[k-1], t[k]])
+ *   thr[k] = throttle applied at t[k]   (held until t[k+1])
  */
 
 #include <stdio.h>
@@ -38,66 +38,66 @@
 /* =========================== HARDWARE =========================== */
 #define ESC_GPIO            18
 #define SENSOR_GPIO         4
-#define PULSES_REV          30        // ranuras del disco
+#define PULSES_REV          30        // slots in the disc
 
 /* ============================ DSHOT ============================= */
 #define DSHOT_RES_HZ        40000000
 #define DSHOT_BAUD          600000
-#define DSHOT_PERIOD_US     1000      // refresco 1 kHz
-#define DSHOT_THR_MIN       48        // 48..2047 = throttle; 1..47 son COMANDOS (¡no enviarlos!)
+#define DSHOT_PERIOD_US     1000      // 1 kHz refresh
+#define DSHOT_THR_MIN       48        // 48..2047 = throttle; 1..47 are COMMANDS (do not send them!)
 #define DSHOT_THR_MAX       2047
 
-/* ========================== MEDICIÓN ============================ */
-#define SAMPLE_MS           10        // Ts. Debe ser divisor de todas las duraciones del perfil
-#define RPM_MAX_SENSOR      20000     // rpm máxima física que esperas ver
-// Rechazo de rebotes: flancos más cercanos que medio periodo a RPM_MAX_SENSOR se descartan.
-// 60e6 / (20000*30) = 100 us  ->  se rechaza < 50 us  (antes tenías 200 us, que saturaba en 10 000 rpm)
+/* ========================= MEASUREMENT ========================== */
+#define SAMPLE_MS           10        // Ts. Must divide every duration in the profile
+#define RPM_MAX_SENSOR      20000     // highest physical rpm you expect to see
+// Bounce rejection: edges closer than half a period at RPM_MAX_SENSOR are discarded.
+// 60e6 / (20000*30) = 100 us  ->  < 50 us is rejected  (it used to be 200 us, which saturated at 10 000 rpm)
 #define MIN_EDGE_US         (60000000UL / ((uint32_t)RPM_MAX_SENSOR * PULSES_REV) / 2)
-#define ZERO_TIMEOUT_MS     300       // sin flancos durante este tiempo => rpm = 0 (≈7 rpm mínimo)
+#define ZERO_TIMEOUT_MS     300       // no edges during this time => rpm = 0 (≈7 rpm minimum)
 
-// Estimador de rpm (con encoder ideal, MT o LAST; REV es para cuando el disco impreso no sea ideal):
-//   RPM_MT   : flancos nuevos en Ts / tiempo exacto entre ellos. Retardo ≈ Ts/2.
-//   RPM_LAST : solo el intervalo entre los 2 últimos flancos. Retardo ≈ 1 periodo de hueco
-//              (0.67 ms a 3000 rpm). Exacto con encoder ideal; con un disco real hereda el error de cada hueco.
-//   RPM_REV  : tiempo de los últimos PULSES_REV flancos (= 1 vuelta exacta). Cancela el error de posición
-//              de los huecos y la excentricidad. Retardo ≈ T_vuelta/2 (5 ms a 6000 rpm).
-//              Si una vuelta tarda más que REV_MAX_WIN_MS, usa menos flancos (limita el retardo).
+// Rpm estimator (with an ideal encoder, MT or LAST; REV is for a printed disc that is not ideal):
+//   RPM_MT   : new edges in Ts / exact time between them. Delay ≈ Ts/2.
+//   RPM_LAST : only the interval between the last 2 edges. Delay ≈ 1 slot period
+//              (0.67 ms at 3000 rpm). Exact with an ideal encoder; with a real disc it inherits each slot error.
+//   RPM_REV  : time of the last PULSES_REV edges (= 1 exact revolution). Cancels the slot position
+//              error and the eccentricity. Delay ≈ T_rev/2 (5 ms at 6000 rpm).
+//              If a revolution takes longer than REV_MAX_WIN_MS, it uses fewer edges (limits the delay).
 #define RPM_MT              0
 #define RPM_LAST            1
 #define RPM_REV             2
 #ifndef RPM_METHOD
 #define RPM_METHOD          RPM_MT
 #endif
-#define REV_MAX_WIN_MS      50        // con 30 huecos: vuelta completa por encima de 1200 rpm
-#define RING_N              32        // potencia de 2, >= PULSES_REV + 1
-_Static_assert(RING_N >= PULSES_REV + 1 && (RING_N & (RING_N - 1)) == 0, "RING_N inválido");
+#define REV_MAX_WIN_MS      50        // with 30 slots: full revolution above 1200 rpm
+#define RING_N              32        // power of 2, >= PULSES_REV + 1
+_Static_assert(RING_N >= PULSES_REV + 1 && (RING_N & (RING_N - 1)) == 0, "invalid RING_N");
 
-/* ========================== SEGURIDAD =========================== */
-#define THR_ABS_MAX         1150      // tope duro (~7000 rpm sin carga a 11.1 V)
-#define RPM_ABORT           7500      // si se supera, rampa a 0 y fin del experimento
-#define ABORT_RAMP_MS       2000      // rampa de bajada en el abort (evita regenerar de golpe hacia la fuente)
-#define STOP_WAIT_MAX_MS    20000     // espera máx. a que el motor se detenga en segmentos "until_stop"
+/* ============================ SAFETY ============================ */
+#define THR_ABS_MAX         1150      // hard limit (~7000 rpm unloaded at 11.1 V)
+#define RPM_ABORT           7500      // if exceeded, ramp to 0 and end of the experiment
+#define ABORT_RAMP_MS       2000      // ramp down on abort (avoids regenerating abruptly into the supply)
+#define STOP_WAIT_MAX_MS    20000     // max. wait for the motor to stop in "until_stop" segments
 
-/* ========================= EXPERIMENTO ========================== */
-#define EXP_STATIC    0   // escalera subida/bajada con permanencia larga -> curva estática (+ histéresis)
-#define EXP_STEPS     1   // escalones pequeños ±delta alrededor de puntos de operación -> K, tau, retardo
-#define EXP_PRBS      2   // PRBS alrededor de un punto de operación -> tfest/procest
-#define EXP_ARRANQUE  3   // tu experimento original: escalones desde 0 con reposo
+/* ========================== EXPERIMENT ========================== */
+#define EXP_STATIC    0   // up/down staircase with long dwell -> static curve (+ hysteresis)
+#define EXP_STEPS     1   // small ±delta steps around operating points -> K, tau, delay
+#define EXP_PRBS      2   // PRBS around an operating point -> tfest/procest
+#define EXP_ARRANQUE  3   // the original experiment: steps from 0 with rest periods
 
 #ifndef EXPERIMENT
-#define EXPERIMENT    EXP_PRBS      // <-- elige aquí el experimento
+#define EXPERIMENT    EXP_PRBS      // <-- choose the experiment here
 #endif
 
-#define TELEPLOT      0   // 1 = imprime también >rpm: y >thr: (más tráfico serie)
+#define TELEPLOT      0   // 1 = also print >rpm: and >thr: (more serial traffic)
 
 // --- EXP_STATIC ---
-#define ST_THR_START  60             // 48 = 0 %; el arranque real se verá en la curva
-#define ST_THR_END    1100           // ~6000 rpm con carga a 11.1 V (estimado; ajústalo)
-#define ST_THR_STEP   25             // 42 niveles x 2 sentidos x 4 s ≈ 5.6 min
-#define ST_DWELL_MS   4000           // cada nivel; debe ser >> 4*tau para llegar a régimen
+#define ST_THR_START  60             // 48 = 0 %; the real start will show in the curve
+#define ST_THR_END    1100           // ~6000 rpm under load at 11.1 V (estimate; adjust it)
+#define ST_THR_STEP   25             // 42 levels x 2 directions x 4 s ≈ 5.6 min
+#define ST_DWELL_MS   4000           // each level; must be >> 4*tau to reach steady state
 
 // --- EXP_STEPS ---
-// Encima de la histéresis (580) + zona limpia (90–440). De mayor a menor.
+// Above the hysteresis (580) + clean zone (90–440). From highest to lowest.
 // ≈ 3460 | 2650, 2200, 1700, 1200, 650, 450 rpm
 __attribute__((unused)) static const uint16_t OP_POINTS[]   = { 580, 440, 360, 280, 200, 120,  90 };
 __attribute__((unused)) static const uint16_t STEP_DELTAS[] = {  20,  22,  20,  14,  10,   8,   6 };
@@ -112,7 +112,7 @@ _Static_assert(sizeof(OP_POINTS) == sizeof(STEP_DELTAS), "OP_POINTS y STEP_DELTA
 #define PRBS_PERIODS  2
 
 // --- EXP_ARRANQUE ---
-__attribute__((unused)) static const uint16_t ARR_STEPS[] = { 190, 340, 620, 910 };   // escalones grandes: exigen mucha corriente
+__attribute__((unused)) static const uint16_t ARR_STEPS[] = { 190, 340, 620, 910 };   // large steps: they demand a lot of current
 #define ARR_STEP_MS   5000
 #define ARR_REST_MS   3000
 
@@ -120,14 +120,14 @@ __attribute__((unused)) static const uint16_t ARR_STEPS[] = { 190, 340, 620, 910
 
 static const char *TAG = "IDENT";
 
-/* -------------------- Perfil como lista de segmentos -------------------- */
+/* -------------------- Profile as a list of segments -------------------- */
 typedef struct {
     uint16_t thr;
-    uint16_t n;            // duración en muestras
-    bool     until_stop;   // al terminar, seguir hasta que rpm == 0
+    uint16_t n;            // duration in samples
+    bool     until_stop;   // when finished, continue until rpm == 0
 } seg_t;
 
-#define MAX_SEG 320   // EXP_STATIC usa ~86, EXP_PRBS ~258
+#define MAX_SEG 320   // EXP_STATIC uses ~86, EXP_PRBS ~258
 static seg_t s_prof[MAX_SEG];
 static int   s_nseg = 0;
 
@@ -143,7 +143,7 @@ static void add_seg(uint16_t thr, uint32_t ms, bool until_stop)
 static const char *build_profile(void)
 {
     s_nseg = 0;
-    add_seg(0, 1000, false);                       // línea base en reposo
+    add_seg(0, 1000, false);                       // baseline at rest
 
 #if EXPERIMENT == EXP_STATIC
     for (int thr = ST_THR_START; thr <= ST_THR_END; thr += ST_THR_STEP) {
@@ -169,7 +169,7 @@ static const char *build_profile(void)
 
 #elif EXPERIMENT == EXP_PRBS
     add_seg(PRBS_BASE, OP_SETTLE_MS, false);
-    uint8_t lfsr = 0x7F;                           // x^7 + x^6 + 1 (máxima longitud, 127)
+    uint8_t lfsr = 0x7F;                           // x^7 + x^6 + 1 (maximum length, 127)
     for (int i = 0; i < 127 * PRBS_PERIODS; i++) {
         uint8_t bit = ((lfsr >> 6) ^ (lfsr >> 5)) & 1;
         lfsr = ((lfsr << 1) | bit) & 0x7F;
@@ -181,13 +181,13 @@ static const char *build_profile(void)
 
 #elif EXPERIMENT == EXP_ARRANQUE
     for (size_t i = 0; i < sizeof(ARR_STEPS) / sizeof(ARR_STEPS[0]); i++) {
-        add_seg(0, ARR_REST_MS, true);             // reposo hasta que realmente se detenga
+        add_seg(0, ARR_REST_MS, true);             // rest until it actually stops
         add_seg(ARR_STEPS[i], ARR_STEP_MS, false);
     }
     add_seg(0, 2000, true);
     return "arranque";
 #else
-#error "EXPERIMENT no válido"
+#error "invalid EXPERIMENT"
 #endif
 }
 
@@ -209,7 +209,7 @@ static void dshot_refresh_cb(void *arg)
     rmt_transmit(s_esc_chan, s_esc_enc, &frame, sizeof(frame), &tx_cfg);
 }
 
-// Único punto de escritura del throttle: nunca deja pasar 1..47 (comandos DShot)
+// Single write point for the throttle: never lets 1..47 through (DShot commands)
 static uint16_t set_throttle(uint16_t val)
 {
     if (val != 0) {
@@ -224,11 +224,11 @@ static uint16_t set_throttle(uint16_t val)
 
 /* ===================== ENCODER: MCPWM CAPTURE ==================== */
 static portMUX_TYPE s_enc_mux = portMUX_INITIALIZER_UNLOCKED;
-static volatile uint32_t s_edge_cnt     = 0;   // flancos válidos acumulados
-static volatile uint32_t s_last_tick    = 0;   // valor del timer de captura en el último flanco válido
-static volatile uint32_t s_period_tks   = 0;   // intervalo entre los 2 últimos flancos válidos
-static volatile int64_t  s_last_edge_us = 0;   // mismo instante en base esp_timer (solo para timeout)
-static volatile uint32_t s_ring[RING_N];       // timestamps de los últimos RING_N flancos válidos
+static volatile uint32_t s_edge_cnt     = 0;   // accumulated valid edges
+static volatile uint32_t s_last_tick    = 0;   // capture timer value at the last valid edge
+static volatile uint32_t s_period_tks   = 0;   // interval between the last 2 valid edges
+static volatile int64_t  s_last_edge_us = 0;   // same instant in esp_timer time base (only for the timeout)
+static volatile uint32_t s_ring[RING_N];       // timestamps of the last RING_N valid edges
 static uint32_t s_cap_res_hz   = 0;
 static uint32_t s_min_edge_tks = 0;
 
@@ -237,7 +237,7 @@ static bool IRAM_ATTR on_capture(mcpwm_cap_channel_handle_t chan,
 {
     uint32_t v = ed->cap_value;
     portENTER_CRITICAL_ISR(&s_enc_mux);
-    // resta sin signo: maneja el desborde del contador de 32 bits (cada ~53 s a 80 MHz)
+    // unsigned subtraction: handles the 32-bit counter overflow (every ~53 s at 80 MHz)
     uint32_t dt = v - s_last_tick;
     if (s_edge_cnt == 0 || dt >= s_min_edge_tks) {
         s_period_tks = (s_edge_cnt == 0) ? 0 : dt;
@@ -247,7 +247,7 @@ static bool IRAM_ATTR on_capture(mcpwm_cap_channel_handle_t chan,
         s_last_edge_us = esp_timer_get_time();
     }
     portEXIT_CRITICAL_ISR(&s_enc_mux);
-    return false;   // no despertamos ninguna tarea desde aquí
+    return false;   // no task is woken from here
 }
 
 static void encoder_init(void)
@@ -255,7 +255,7 @@ static void encoder_init(void)
     mcpwm_cap_timer_handle_t cap_timer = NULL;
     mcpwm_capture_timer_config_t tcfg = {
         .group_id = 0,
-        .clk_src  = MCPWM_CAPTURE_CLK_SRC_DEFAULT,   // APB 80 MHz en ESP32 / ESP32-S3
+        .clk_src  = MCPWM_CAPTURE_CLK_SRC_DEFAULT,   // 80 MHz APB on ESP32 / ESP32-S3
     };
     ESP_ERROR_CHECK(mcpwm_new_capture_timer(&tcfg, &cap_timer));
 
@@ -263,12 +263,12 @@ static void encoder_init(void)
     mcpwm_capture_channel_config_t ccfg = {
         .gpio_num = SENSOR_GPIO,
         .prescale = 1,
-        .flags.pos_edge = true,      // mismo flanco que usabas (POSEDGE)
+        .flags.pos_edge = true,      // same edge as before (POSEDGE)
         .flags.neg_edge = false,
     };
     ESP_ERROR_CHECK(mcpwm_new_capture_channel(cap_timer, &ccfg, &cap_chan));
-    // ESP-IDF v6 eliminó flags.pull_up: el pull-up se configura aparte.
-    // Es débil (~45 kΩ); mejor un pull-up externo de 4.7–10 kΩ.
+    // ESP-IDF v6 removed flags.pull_up: the pull-up is configured separately.
+    // It is weak (~45 kΩ); an external 4.7–10 kΩ pull-up is better.
     ESP_ERROR_CHECK(gpio_set_pull_mode(SENSOR_GPIO, GPIO_PULLUP_ONLY));
 
     mcpwm_capture_event_callbacks_t cbs = { .on_cap = on_capture };
@@ -285,17 +285,17 @@ static void encoder_init(void)
 }
 
 /*
- * Estimadores RPM_MT / RPM_LAST.
- * M/T: cuenta los flancos nuevos (M) y divide entre el tiempo EXACTO
- * entre el último flanco de esta muestra y el de la anterior (T, medido por hardware).
- * No depende de la duración real de la ventana ni de la latencia de la ISR, y su
- * resolución no está cuantizada a 60000/(PPR*Ts) rpm como el conteo puro.
+ * RPM_MT / RPM_LAST estimators.
+ * M/T: counts the new edges (M) and divides by the EXACT time
+ * between the last edge of this sample and that of the previous one (T, measured by hardware).
+ * It does not depend on the real window length or on the ISR latency, and its
+ * resolution is not quantized to 60000/(PPR*Ts) rpm as with plain counting.
  */
 typedef struct {
     uint32_t prev_cnt;
     uint32_t prev_tick;
     bool     have_ref;
-    uint32_t seq0;        // (RPM_REV) primer flanco válido tras el último paro
+    uint32_t seq0;        // (RPM_REV) first valid edge after the last stop
     float    rpm;
 } rpm_est_t;
 
@@ -316,7 +316,7 @@ __attribute__((unused)) static float rpm_update_edges(rpm_est_t *e, int64_t now_
 
     if (dn > 0) {
 #if RPM_METHOD == RPM_LAST
-        // el periodo es válido si el flanco anterior no fue antes de un paro (have_ref) o si hubo >=2 flancos ahora
+        // the period is valid if the previous edge was not before a stop (have_ref) or if there were >=2 edges now
         if (per > 0 && (e->have_ref || dn >= 2)) {
             e->rpm = (60.0f * (float)s_cap_res_hz) / ((float)PULSES_REV * (float)per);
         }
@@ -332,12 +332,12 @@ __attribute__((unused)) static float rpm_update_edges(rpm_est_t *e, int64_t now_
         e->prev_tick = tick;
         e->have_ref  = true;
     } else {
-        // Sin flancos nuevos: el periodo actual es al menos "since", así que
-        // rpm <= 60 / (PPR * since). Esto hace que la estimación caiga al frenar.
+        // No new edges: the current period is at least "since", so
+        // rpm <= 60 / (PPR * since). This makes the estimate drop while braking.
         int64_t since = now_us - last_us;
         if (!e->have_ref || since > (int64_t)ZERO_TIMEOUT_MS * 1000) {
             e->rpm = 0.0f;
-            e->have_ref = false;      // al rearrancar no usar un flanco viejo como referencia
+            e->have_ref = false;      // on restart, do not use an old edge as reference
         } else if (since > 0) {
             float bound = 60.0e6f / ((float)PULSES_REV * (float)since);
             if (e->rpm > bound) e->rpm = bound;
@@ -347,9 +347,9 @@ __attribute__((unused)) static float rpm_update_edges(rpm_est_t *e, int64_t now_
 }
 
 /*
- * Estimador "vuelta completa": rpm = 60 / T_vuelta, con T_vuelta = tiempo de los últimos
- * PULSES_REV intervalos. Como siempre entran los 30 huecos, los errores de posición de cada
- * hueco (impresión 3D) y la excentricidad del disco se cancelan exactamente.
+ * "Full revolution" estimator: rpm = 60 / T_rev, with T_rev = time of the last
+ * PULSES_REV intervals. Since all 30 slots are always included, the position errors of each
+ * slot (3D printing) and the disc eccentricity cancel exactly.
  */
 __attribute__((unused)) static float rpm_update_rev(rpm_est_t *e, int64_t now_us, uint32_t *edges_out)
 {
@@ -366,13 +366,13 @@ __attribute__((unused)) static float rpm_update_rev(rpm_est_t *e, int64_t now_us
 
     int64_t since = now_us - last_us;
     if (cnt == 0 || since > (int64_t)ZERO_TIMEOUT_MS * 1000) {
-        e->seq0 = cnt;                 // los flancos de antes del paro ya no sirven
+        e->seq0 = cnt;                 // edges from before the stop are no longer useful
         e->rpm = 0.0f;
         return e->rpm;
     }
 
-    uint32_t avail = cnt - e->seq0;    // flancos desde el rearranque
-    if (avail < 2) {                   // aún no hay ni un intervalo
+    uint32_t avail = cnt - e->seq0;    // edges since the restart
+    if (avail < 2) {                   // not even one interval yet
         e->rpm = 0.0f;
         return e->rpm;
     }
@@ -382,13 +382,13 @@ __attribute__((unused)) static float rpm_update_rev(rpm_est_t *e, int64_t now_us
     const uint32_t max_win = (uint32_t)((uint64_t)s_cap_res_hz * REV_MAX_WIN_MS / 1000ULL);
     uint32_t t_last = ring[(cnt - 1) & (RING_N - 1)];
     uint32_t dt = t_last - ring[(cnt - 1 - n) & (RING_N - 1)];
-    while (n > 1 && dt > max_win) {    // a baja velocidad: menos flancos para acotar el retardo
+    while (n > 1 && dt > max_win) {    // at low speed: fewer edges to bound the delay
         n--;
         dt = t_last - ring[(cnt - 1 - n) & (RING_N - 1)];
     }
     float rpm = (dt > 0) ? (60.0f * (float)n * (float)s_cap_res_hz) / ((float)PULSES_REV * (float)dt) : 0.0f;
 
-    // cota al frenar: si no hay flanco desde hace "since", el periodo actual es mayor que eso
+    // bound while braking: with no edge for "since", the current period is longer than that
     if (since > 0) {
         float bound = 60.0e6f / ((float)PULSES_REV * (float)since);
         if (rpm > bound) rpm = bound;
@@ -408,7 +408,7 @@ static inline float rpm_update(rpm_est_t *e, int64_t now_us, uint32_t *edges_out
 
 /* ============================ LOGGING ============================ */
 typedef struct {
-    uint8_t  type;     // 0 = dato, 1 = fin
+    uint8_t  type;     // 0 = data, 1 = end
     uint32_t k;
     int64_t  t_us;
     int16_t  seg;
@@ -438,13 +438,13 @@ static void log_task(void *arg)
     }
 }
 
-/* ======================= TAREA DE MUESTREO ======================= */
+/* ========================= SAMPLING TASK ========================= */
 static TaskHandle_t s_sample_task = NULL;
 static esp_timer_handle_t s_samp_timer = NULL;
 
 static void sample_tick_cb(void *arg)
 {
-    // corre en la tarea esp_timer (no ISR) -> API normal
+    // runs in the esp_timer task (not an ISR) -> normal API
     xTaskNotifyGive(s_sample_task);
 }
 
@@ -465,12 +465,12 @@ static void sample_task(void *arg)
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         int64_t now = esp_timer_get_time();
 
-        // 1) medir
+        // 1) measure
         uint32_t edges;
         float rpm = rpm_update(&est, now, &edges);
 
-        // 2) seguridad: en vez de cortar a 0 (frenado brusco + energía de vuelta a la fuente),
-        //    baja el throttle en rampa durante ABORT_RAMP_MS
+        // 2) safety: instead of cutting to 0 (abrupt braking + energy back into the supply),
+        //    ramp the throttle down over ABORT_RAMP_MS
         if (!aborting && rpm > RPM_ABORT) {
             aborting = true;
             ramp_step = (uint16_t)(thr * SAMPLE_MS / ABORT_RAMP_MS);
@@ -485,7 +485,7 @@ static void sample_task(void *arg)
             }
         }
 
-        // 3) avanzar perfil (el throttle nuevo se aplica en este mismo instante t[k])
+        // 3) advance the profile (the new throttle is applied at this same instant t[k])
         if (running && !aborting && ++seg_k >= s_prof[seg].n) {
             bool hold = s_prof[seg].until_stop && rpm > 0.0f && wait_k < wait_max;
             if (hold) {
@@ -505,7 +505,7 @@ static void sample_task(void *arg)
             thr = set_throttle(0);
         }
 
-        // 4) registrar (no bloqueante)
+        // 4) log (non-blocking)
         rec_t r = {
             .type = 0, .k = k++, .t_us = now - t0,
             .seg = (int16_t)(seg < s_nseg ? seg : s_nseg - 1),
@@ -514,8 +514,8 @@ static void sample_task(void *arg)
         if (xQueueSend(s_logq, &r, 0) != pdTRUE) s_drops++;
     }
 
-    // Detener el timer ANTES de dejar de atender notificaciones. La tarea no se borra:
-    // el callback podría estar usando su handle justo en este instante.
+    // Stop the timer BEFORE no longer servicing notifications. The task is not deleted:
+    // the callback could be using its handle at this very moment.
     esp_timer_stop(s_samp_timer);
     rec_t end = { .type = 1 };
     xQueueSend(s_logq, &end, portMAX_DELAY);
@@ -554,12 +554,12 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_timer_create(&dshot_args, &dshot_timer));
     ESP_ERROR_CHECK(esp_timer_start_periodic(dshot_timer, DSHOT_PERIOD_US));
 
-    // ---- Armado ----
+    // ---- Arming ----
     set_throttle(0);
     ESP_LOGI(TAG, "Armando ESC...");
     vTaskDelay(pdMS_TO_TICKS(3000));
 
-    // ---- Logging + muestreo ----
+    // ---- Logging + sampling ----
     s_logq = xQueueCreate(256, sizeof(rec_t));
     xTaskCreate(log_task, "log", 4096, NULL, 3, NULL);
 

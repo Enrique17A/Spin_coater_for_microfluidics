@@ -1,21 +1,21 @@
 /*
- * motor_ctrl.c — Control de velocidad del spin coater
+ * motor_ctrl.c — Spin coater speed control
  *
- *   ESC AM32 por DShot600 (RMT, GPIO18) + encoder óptico de 30 huecos (MCPWM capture, GPIO32)
+ *   AM32 ESC over DShot600 (RMT, GPIO18) + 30-slot optical encoder (MCPWM capture, GPIO32)
  *
- * Lazo (cada Ts = 10 ms), igual que Control_spin.c / control_03:
- *   programa -> generador de rampa -> ref -> e = ref - rpm
- *   u = thr_ff(ref) + FF_KACC * dref/dt + Kp*e + I        (feedforward estático + de aceleración + PI)
- *   saturación [THR_RUN_MIN, THR_RUN_MAX] + anti-windup por integración condicional
+ * Loop (every Ts = 10 ms), same as Control_spin.c / control_03:
+ *   program -> ramp generator -> ref -> e = ref - rpm
+ *   u = thr_ff(ref) + FF_KACC * dref/dt + Kp*e + I        (static + acceleration feedforward + PI)
+ *   saturation [THR_RUN_MIN, THR_RUN_MAX] + anti-windup by conditional integration
  *
- * PI de MATLAB (pidTuner sobre Gd, Ts = 0.01, ForwardEuler): Kp = 0.3337, Ki = 1.2119
+ * PI from MATLAB (pidTuner on Gd, Ts = 0.01, ForwardEuler): Kp = 0.3337, Ki = 1.2119
  *
- * Ciclo de un programa:
- *   STOP --INICIAR--> KICK (golpe de arranque) --> RUN: rampa paso 1 -> mantener t1 -> rampa paso 2 ...
- *        --> frenado (rampa a 0 a BRAKE_ACCEL_RPMS, corte bajo RPM_STOP_REF, inercia) --> STOP (standby)
+ * Program cycle:
+ *   STOP --start--> KICK (start kick) --> RUN: ramp step 1 -> hold t1 -> ramp step 2 ...
+ *        --> braking (ramp to 0 at BRAKE_ACCEL_RPMS, cut below RPM_STOP_REF, coasting) --> STOP (standby)
  *
- * Salida por UART durante cada ciclo (compatible con capture.py y plot_control.m):
- *   # comentarios / H,cabecera / D,datos / END,descartes
+ * UART output during each cycle (compatible with capture.py and plot_control.mlx):
+ *   # comments / H,header / D,data / END,drops
  */
 
 #include <stdio.h>
@@ -36,21 +36,21 @@
 /* =========================== HARDWARE =========================== */
 #define ESC_GPIO            18
 #define SENSOR_GPIO         32
-#define PULSES_REV          30        // huecos del disco
+#define PULSES_REV          30        // slots in the disc
 
-// Interruptor de tapa (opcional). -1 = no instalado.
-// Conexión sugerida: interruptor entre el GPIO y GND, cerrado con la tapa cerrada (pull-up interno).
+// Lid switch (optional). -1 = not installed.
+// Suggested wiring: switch between the GPIO and GND, closed when the lid is closed (internal pull-up).
 #define LID_GPIO            -1
-#define LID_OPEN_LEVEL      1         // nivel leído con la tapa ABIERTA
+#define LID_OPEN_LEVEL      1         // level read with the lid OPEN
 
 /* ============================ DSHOT ============================= */
 #define DSHOT_RES_HZ        40000000
 #define DSHOT_BAUD          600000
-#define DSHOT_PERIOD_US     1000      // refresco 1 kHz
-#define DSHOT_THR_MIN       48        // 48..2047 = throttle; 1..47 son COMANDOS (no se envían nunca)
+#define DSHOT_PERIOD_US     1000      // 1 kHz refresh
+#define DSHOT_THR_MIN       48        // 48..2047 = throttle; 1..47 are COMMANDS (never sent)
 #define ESC_ARM_MS          3000
 
-/* ===================== CONTROLADOR (MATLAB) ===================== */
+/* ====================== CONTROLLER (MATLAB) ===================== */
 #define SAMPLE_MS           10
 #define TS_S                (SAMPLE_MS / 1000.0f)
 #define PI_KP               0.3337f
@@ -60,10 +60,10 @@
 
 /* ======================== FEEDFORWARD =========================== */
 #define USE_FF              1
-#define FF_KACC             0.09f     // throttle extra por rpm/s de rampa (calibrado en control_02_ff)
+#define FF_KACC             0.09f     // extra throttle per rpm/s of ramp (calibrated in control_02_ff)
 
 #if USE_FF
-// Curva estática con chuck (rpm -> throttle): static_02 + throttle en régimen de control_01
+// Static curve with chuck (rpm -> throttle): static_02 + steady-state throttle from control_01
 static const float FF_RPM[] = {  176,  250,  300,  500,  650,  800, 1000, 1250, 1500,
                                 1750, 2000, 2250, 2500, 2750, 3000, 3182, 3400 };
 static const float FF_THR[] = {   67,   72,   78,   98,  116,  139,  170,  208,  247,
@@ -83,12 +83,12 @@ static float thr_ff(float rpm)
 static inline float thr_ff(float rpm) { (void)rpm; return 0.0f; }
 #endif
 
-/* ======================== FRENADO / PARADA ======================= */
-#define BRAKE_ACCEL_RPMS    1000.0f   // rampa de bajada al terminar o al pulsar PARAR
-#define RPM_STOP_REF        150.0f    // bajo esto se corta el motor y para por inercia
-#define COAST_TIMEOUT_MS    20000     // si no se detiene en este tiempo, se da por parado igual
+/* ========================= BRAKING / STOP ======================== */
+#define BRAKE_ACCEL_RPMS    1000.0f   // ramp down at the end of a program or when STOP is pressed
+#define RPM_STOP_REF        150.0f    // below this the motor is cut and coasts to a stop
+#define COAST_TIMEOUT_MS    20000     // if it has not stopped within this time, it is considered stopped anyway
 
-/* ========================== ARRANQUE ============================ */
+/* ============================ START ============================= */
 #define KICK_THR            160
 #define KICK_MIN_MS         150
 #define KICK_MAX_MS         1500
@@ -96,16 +96,16 @@ static inline float thr_ff(float rpm) { (void)rpm; return 0.0f; }
 #define KICK_RETRIES        3
 #define STALL_MS            500
 
-/* ========================== MEDICIÓN ============================ */
+/* ========================= MEASUREMENT ========================== */
 #define RPM_MAX_SENSOR      20000
 #define MIN_EDGE_US         (60000000UL / ((uint32_t)RPM_MAX_SENSOR * PULSES_REV) / 2)   // 50 us
 #define ZERO_TIMEOUT_MS     500
 #define REV_MAX_WIN_MS      50
 #define RING_N              32
-_Static_assert(RING_N >= PULSES_REV + 1 && (RING_N & (RING_N - 1)) == 0, "RING_N inválido");
+_Static_assert(RING_N >= PULSES_REV + 1 && (RING_N & (RING_N - 1)) == 0, "invalid RING_N");
 #define MEDIAN3_FILTER      1
 
-/* ========================== SEGURIDAD =========================== */
+/* ============================ SAFETY ============================ */
 #define RPM_ABORT           5000.0f
 #define ABORT_RAMP_MS       2000
 
@@ -130,7 +130,7 @@ static void dshot_refresh_cb(void *arg)
     rmt_transmit(s_esc_chan, s_esc_enc, &frame, sizeof(frame), &tx_cfg);
 }
 
-// Único punto de escritura del throttle: nunca deja pasar 1..47 (comandos DShot)
+// Single write point for the throttle: never lets 1..47 through (DShot commands)
 static uint16_t set_throttle(int val)
 {
     if (val <= 0) {
@@ -149,7 +149,7 @@ static uint16_t set_throttle(int val)
 static portMUX_TYPE s_enc_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t s_edge_cnt     = 0;
 static volatile uint32_t s_last_tick    = 0;
-static volatile uint32_t s_last_period  = 0;   // último periodo válido entre flancos [ticks]
+static volatile uint32_t s_last_period  = 0;   // last valid period between edges [ticks]
 static volatile int64_t  s_last_edge_us = 0;
 static volatile uint32_t s_ring[RING_N];
 static uint32_t s_cap_res_hz   = 0;
@@ -161,12 +161,12 @@ static bool IRAM_ATTR on_capture(mcpwm_cap_channel_handle_t chan,
     uint32_t v = ed->cap_value;
     portENTER_CRITICAL_ISR(&s_enc_mux);
     uint32_t dt = v - s_last_tick;
-    // Rechaza un flanco que llega antes de la mitad del periodo anterior (flanco falso).
+    // Rejects an edge that arrives before half of the previous period (false edge).
     bool ok = (s_edge_cnt == 0) ||
               (dt >= s_min_edge_tks && (s_last_period == 0 || 2u * dt >= s_last_period));
     if (ok) {
         if (s_edge_cnt != 0)
-            s_last_period = (dt < s_cap_res_hz / 40u) ? dt : 0;   // < 25 ms (≈80 rpm) => válido
+            s_last_period = (dt < s_cap_res_hz / 40u) ? dt : 0;   // < 25 ms (≈80 rpm) => valid
         s_last_tick = v;
         s_ring[s_edge_cnt & (RING_N - 1)] = v;
         s_edge_cnt++;
@@ -204,7 +204,7 @@ static void encoder_init(void)
     s_min_edge_tks = (uint32_t)((uint64_t)s_cap_res_hz * MIN_EDGE_US / 1000000ULL);
 }
 
-/* =================== ESTIMADOR DE RPM (una vuelta) ================ */
+/* =================== RPM ESTIMATOR (one revolution) =============== */
 typedef struct {
     uint32_t seq0;
     float    rpm;
@@ -252,7 +252,7 @@ static float median3(float a, float b, float c)
     return (a > b) ? a : b;
 }
 
-/* ======================== TAPA (opcional) ======================== */
+/* ========================= LID (optional) ======================== */
 static void lid_init(void)
 {
 #if LID_GPIO >= 0
@@ -276,7 +276,7 @@ bool motor_lid_open(void)
 
 /* ============================ LOGGING ============================ */
 typedef struct {
-    uint8_t  type;     // 0 = dato, 1 = fin de ciclo, 2 = inicio de ciclo
+    uint8_t  type;     // 0 = data, 1 = end of cycle, 2 = start of cycle
     uint32_t k;
     int64_t  t_us;
     int8_t   step;
@@ -291,7 +291,7 @@ typedef struct {
 
 static QueueHandle_t s_logq;
 static volatile uint32_t s_drops = 0;
-static program_t s_run_prog;          // copia del programa en curso (para imprimir la cabecera)
+static program_t s_run_prog;          // copy of the running program (used to print the header)
 
 static void log_task(void *arg)
 {
@@ -322,7 +322,7 @@ static void log_send(const rec_t *r)
     if (xQueueSend(s_logq, r, 0) != pdTRUE) s_drops++;
 }
 
-/* ================== INTERFAZ CON EL RESTO DEL PROGRAMA ============ */
+/* ================ INTERFACE WITH THE REST OF THE PROGRAM ========== */
 static portMUX_TYPE s_st_mux = portMUX_INITIALIZER_UNLOCKED;
 static motor_status_t s_status = { .phase = PH_IDLE };
 static program_t s_pending;
@@ -347,7 +347,7 @@ bool motor_start(const program_t *p)
     if (s_status.phase == PH_IDLE && s_status.rpm == 0.0f && !s_cmd_start) {
         s_pending = q;
         s_cmd_start = true;
-        s_status.phase = PH_START;      // visible de inmediato para la interfaz
+        s_status.phase = PH_START;      // immediately visible to the interface
         ok = true;
     }
     portEXIT_CRITICAL(&s_st_mux);
@@ -377,18 +377,18 @@ void motor_get_status(motor_status_t *s)
 
 uint32_t program_estimate_s(const program_t *p)
 {
-    float t = 0.3f, prev = 0.0f;   // 0.3 s: golpe de arranque
+    float t = 0.3f, prev = 0.0f;   // 0.3 s: start kick
     for (int i = 0; i < p->n_steps; i++) {
         float acc = p->step[i].accel > 0 ? p->step[i].accel : ACC_SET_MIN;
         t += fabsf((float)p->step[i].rpm - prev) / acc + p->step[i].time_s;
         prev = p->step[i].rpm;
     }
-    t += prev / BRAKE_ACCEL_RPMS + 2.0f;   // frenado + parada por inercia (aprox.)
+    t += prev / BRAKE_ACCEL_RPMS + 2.0f;   // braking + coasting to a stop (approx.)
     return (uint32_t)lroundf(t);
 }
 
-/* ======================= LAZO DE CONTROL ========================= */
-typedef enum { M_STOP = 0, M_KICK, M_RUN, M_FAULT } ctrl_mode_t;   // mismos códigos que el log anterior
+/* ========================= CONTROL LOOP ========================== */
+typedef enum { M_STOP = 0, M_KICK, M_RUN, M_FAULT } ctrl_mode_t;   // same codes as the previous log
 
 static TaskHandle_t       s_ctrl_task  = NULL;
 static esp_timer_handle_t s_ctrl_timer = NULL;
@@ -403,11 +403,11 @@ static void ctrl_task(void *arg)
     ctrl_mode_t mode = M_STOP;
     motor_fault_t fault = FLT_NONE;
     program_t prog = { 0 };
-    bool running = false;     // hay un ciclo en curso (desde INICIAR hasta que el motor se detiene)
-    bool braking = false;     // fase de frenado final
-    bool reached = false;     // la rampa llegó al objetivo del paso
+    bool running = false;     // a cycle is in progress (from start until the motor stops)
+    bool braking = false;     // final braking phase
+    bool reached = false;     // the ramp reached the step target
     bool aborted = false;
-    bool clear_pending = false;   // el usuario borró el error; se aplica cuando el motor se detiene
+    bool clear_pending = false;   // the user cleared the fault; applied once the motor stops
     int  step = 0;
     float target = 0.0f, accel = BRAKE_ACCEL_RPMS, ref = 0.0f, I = 0.0f;
     uint16_t thr = 0, thr_at_fault = 0;
@@ -427,13 +427,13 @@ static void ctrl_task(void *arg)
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         int64_t now = esp_timer_get_time();
 
-        /* ---- 1) Medición ---- */
+        /* ---- 1) Measurement ---- */
         float y_raw = rpm_measure(&est, now);
         y_hist[2] = y_hist[1];  y_hist[1] = y_hist[0];  y_hist[0] = y_raw;
         float y = MEDIAN3_FILTER ? median3(y_hist[0], y_hist[1], y_hist[2]) : y_raw;
         if (y_raw == 0.0f) y = 0.0f;
 
-        /* ---- 2) Órdenes de la interfaz ---- */
+        /* ---- 2) Interface commands ---- */
         bool c_start = false, c_stop, c_clear;
         portENTER_CRITICAL(&s_st_mux);
         if (s_cmd_start) { c_start = true; prog = s_pending; s_cmd_start = false; }
@@ -460,14 +460,14 @@ static void ctrl_task(void *arg)
             fault = FLT_NONE;  mode = M_STOP;  clear_pending = false;
         }
 
-        /* ---- 3) Seguridad ---- */
+        /* ---- 3) Safety ---- */
         if (mode != M_FAULT && y > RPM_ABORT) {
             ENTER_FAULT(FLT_OVERSPEED);
         } else if (mode != M_FAULT && running && motor_lid_open()) {
             ENTER_FAULT(FLT_LID);
         }
 
-        /* ---- 4) Avance del programa: tiempo a velocidad constante ---- */
+        /* ---- 4) Program progress: time at constant speed ---- */
         if (running && !braking && mode == M_RUN && reached) {
             hold_k++;
             if (hold_k * SAMPLE_MS >= (uint32_t)prog.step[step].time_s * 1000u) {
@@ -481,12 +481,12 @@ static void ctrl_task(void *arg)
             }
         }
 
-        /* ---- 5) Máquina de estados + PI ---- */
+        /* ---- 5) State machine + PI ---- */
         switch (mode) {
         case M_STOP:
             thr = set_throttle(0);
             I = 0.0f;  ref = 0.0f;
-            if (running) {                       // parada por inercia tras el frenado
+            if (running) {                       // coasting to a stop after braking
                 coast_k++;
                 if (y == 0.0f || coast_k * SAMPLE_MS >= COAST_TIMEOUT_MS) END_RUN();
             }
@@ -496,7 +496,7 @@ static void ctrl_task(void *arg)
             thr = set_throttle(KICK_THR);
             kick_k++;
             if (kick_k * SAMPLE_MS >= KICK_MIN_MS && y >= KICK_EXIT_RPM) {
-                // Transferencia sin salto: rampa desde la rpm medida, integrador = lo que falta al feedforward
+                // Handover to the PI: the ramp starts at the measured rpm and the integrator at 0
                 ref = y;
                 I = 0.0f;
                 mode = M_RUN;  stall_k = 0;
@@ -510,19 +510,19 @@ static void ctrl_task(void *arg)
             break;
 
         case M_RUN: {
-            // Generador de rampa
+            // Ramp generator
             float dr = clampf(target - ref, -accel * TS_S, accel * TS_S);
             ref += dr;
             if (!braking && !reached && fabsf(target - ref) < 1e-3f) { ref = target; reached = true; hold_k = 0; }
 
-            // Frenado: bajo RPM_STOP_REF se corta y el motor para por inercia
+            // Braking: below RPM_STOP_REF the motor is cut and coasts to a stop
             if (braking && ref <= RPM_STOP_REF) {
                 thr = set_throttle(0);  I = 0.0f;
                 mode = M_STOP;  coast_k = 0;
                 break;
             }
 
-            // PI + feedforward estático + feedforward de aceleración, con anti-windup
+            // PI + static feedforward + acceleration feedforward, with anti-windup
             float e = ref - y;
             float u = thr_ff(ref) + (USE_FF ? FF_KACC * (dr / TS_S) : 0.0f) + PI_KP * e + I;
             float u_sat = clampf(u, (float)THR_RUN_MIN, (float)THR_RUN_MAX);
@@ -531,7 +531,7 @@ static void ctrl_task(void *arg)
             if (!sat_hi && !sat_lo) I += PI_KI * TS_S * e;
             thr = set_throttle((int)lroundf(u_sat));
 
-            // Motor detenido estando en RUN
+            // Motor stopped while in RUN
             if (y == 0.0f && ref > 0.0f) {
                 if (++stall_k * SAMPLE_MS >= STALL_MS) {
                     if (braking) { thr = set_throttle(0); I = 0.0f; mode = M_STOP; coast_k = 0; }
@@ -545,7 +545,7 @@ static void ctrl_task(void *arg)
 
         case M_FAULT:
         default:
-            // Throttle a 0 en rampa (sin frenazo), luego queda esperando que el usuario borre el error
+            // Throttle ramped to 0 (no abrupt braking), then waits for the user to clear the fault
             if (abort_k < ramp_down_k) {
                 abort_k++;
                 int v = (int)(thr_at_fault * (1.0f - (float)abort_k / ramp_down_k));
@@ -556,11 +556,11 @@ static void ctrl_task(void *arg)
             I = 0.0f;  ref = 0.0f;
             if (running && abort_k >= ramp_down_k && y == 0.0f) END_RUN();
             if (running && abort_k >= ramp_down_k + COAST_TIMEOUT_MS / SAMPLE_MS) END_RUN();
-            if (running && abort_k >= ramp_down_k) abort_k++;   // cuenta el tiempo de inercia
+            if (running && abort_k >= ramp_down_k) abort_k++;   // counts the coasting time
             break;
         }
 
-        /* ---- 6) Publicar estado ---- */
+        /* ---- 6) Publish state ---- */
         motor_status_t st = {
             .fault = fault, .aborted = aborted,
             .step = (uint8_t)step, .n_steps = prog.n_steps,
@@ -577,11 +577,11 @@ static void ctrl_task(void *arg)
         else                       st.phase = PH_RAMP;
 
         portENTER_CRITICAL(&s_st_mux);
-        if (s_cmd_start) st.phase = PH_START;   // orden recibida pero aún no procesada
+        if (s_cmd_start) st.phase = PH_START;   // command received but not processed yet
         s_status = st;
         portEXIT_CRITICAL(&s_st_mux);
 
-        /* ---- 7) Registro del ciclo ---- */
+        /* ---- 7) Cycle logging ---- */
         if (running) {
             rec_t r = {
                 .type = 0, .k = k++, .t_us = now - t_run0, .step = (int8_t)step,
@@ -627,7 +627,7 @@ void motor_init(void)
     s_logq = xQueueCreate(256, sizeof(rec_t));
     xTaskCreatePinnedToCore(log_task, "log", 4096, NULL, 3, NULL, 0);
 
-    // Control en el núcleo 1, prioridad alta; la pantalla y el log van en el núcleo 0
+    // Control on core 1, high priority; the display and the log run on core 0
     xTaskCreatePinnedToCore(ctrl_task, "ctrl", 4096, NULL, configMAX_PRIORITIES - 2, &s_ctrl_task, 1);
 
     const esp_timer_create_args_t ctrl_args = { .callback = ctrl_tick_cb, .name = "ctrl" };

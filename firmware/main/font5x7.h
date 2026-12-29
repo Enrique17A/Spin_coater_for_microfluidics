@@ -1,5 +1,5 @@
-/* Fuente 5x7 (ASCII 32..126), columnas de 5 bytes, bit 0 = fila superior.
- * Datos tomados de LCD_FONT de luma.core (licencia MIT). */
+/* 5x7 font (ASCII 32..126), 5 column bytes, bit 0 = top row.
+ * Data taken from LCD_FONT in luma.core (MIT license, see LICENSES/luma.core-MIT.txt). */
 #pragma once
 #include <stdint.h>
 

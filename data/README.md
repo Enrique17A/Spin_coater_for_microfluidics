@@ -1,29 +1,29 @@
-# Datos medidos
+# Measured data
 
-Todos los ensayos usan un periodo de muestreo de 10 ms y un encoder de 30 pulsos por vuelta. Cada CSV tiene un `_meta.txt` con la salida del ESP32 y los parámetros del ensayo.
+All tests use a sampling period of 10 ms and an encoder with 30 pulses per revolution. Each CSV has a `_meta.txt` file with the ESP32 output and the test parameters. The messages in those files are in Spanish, as printed by the firmware (`paso` = step, `Programa` / `Receta` = program / recipe).
 
-## `identificacion/` (lazo abierto)
+## `identification/` (open loop)
 
-Columnas: `k, t_us, seg, thr, rpm, edges`.
+Columns: `k, t_us, seg, thr, rpm, edges`.
 
-| Archivo | Ensayo |
+| File | Test |
 |---|---|
-| `static_01` | curva estática con PWM variable activado en el ESC |
-| `static_02_nvpwm` | curva estática con PWM variable desactivado; es la que usa el modelo |
-| `static_03_test_h` | curva estática sin chuck |
-| `steps_01`, `steps_02_nvpwm` | escalones; `steps_02_nvpwm` es la que usa el modelo |
-| `prbs_01`, `prbs_02_nvpwm` | señal PRBS; `prbs_02_nvpwm` es la que usa la validación |
+| `static_01` | static curve with variable PWM enabled in the ESC |
+| `static_02_nvpwm` | static curve with variable PWM disabled; used for the model |
+| `static_03_test_h` | static curve without chuck |
+| `steps_01`, `steps_02_nvpwm` | steps; `steps_02_nvpwm` is used for the model |
+| `prbs_01`, `prbs_02_nvpwm` | PRBS signal; `prbs_02_nvpwm` is used for validation |
 
-## `control/` (lazo cerrado, receta de 10 pasos)
+## `control/` (closed loop, 10-step recipe)
 
-| Archivo | Control |
+| File | Control |
 |---|---|
-| `control_01` | solo PI |
-| `control_02_ff` | PI + feedforward estático |
-| `control_03_ff_wxlr8` | PI + feedforward estático y de aceleración |
+| `control_01` | PI only |
+| `control_02_ff` | PI + static feedforward |
+| `control_03_ff_wxlr8` | PI + static and acceleration feedforward |
 
-## `corridas/` (firmware final)
+## `runs/` (final firmware)
 
-`run_<rpm>_a_<rampa>.csv`: 30 s a la velocidad indicada. `run_01` es una primera corrida a 500 rpm con 1000 rpm/s, con un pico de arranque mayor que `run_500_a_1000`.
+`run_<rpm>_a_<ramp>.csv`: 30 s at the given speed. `run_01` is a first run at 500 rpm with 1000 rpm/s, with a larger start peak than `run_500_a_1000`.
 
-Columnas de `control/` y `corridas/`: `k, t_us, step, mode, target, ref, rpm, rpm_raw, thr, integ`. El modo es 0 = detenido, 1 = impulso de arranque, 2 = control, 3 = error. Durante la parada por inercia (modo 0) hay lecturas falsas aisladas del sensor.
+Columns in `control/` and `runs/`: `k, t_us, step, mode, target, ref, rpm, rpm_raw, thr, integ`. Mode is 0 = stopped, 1 = start kick, 2 = control, 3 = fault. While coasting to a stop (mode 0) there are isolated false readings from the sensor.

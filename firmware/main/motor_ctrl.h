@@ -1,18 +1,18 @@
 /*
- * motor_ctrl.h — Control de velocidad del spin coater (DShot + encoder óptico + PI con feedforward)
+ * motor_ctrl.h — Spin coater speed control (DShot + optical encoder + PI with feedforward)
  *
- * La tarea de control corre sola cada 10 ms. El resto del programa (interfaz, pantalla) solo:
- *   - le pasa un programa con motor_start()
- *   - le pide parar con motor_stop()
- *   - lee el estado con motor_get_status()
+ * The control task runs on its own every 10 ms. The rest of the program (interface, display) only:
+ *   - hands it a program with motor_start()
+ *   - asks it to stop with motor_stop()
+ *   - reads its state with motor_get_status()
  */
 #pragma once
 
 #include <stdint.h>
 #include <stdbool.h>
 
-/* ===================== LÍMITES DEL PROGRAMA ======================= */
-// Rango probado en lazo cerrado con el chuck actual (control_03): 176 ... 3182 rpm, rampas <= 1000 rpm/s
+/* ========================= PROGRAM LIMITS ========================= */
+// Range tested in closed loop with the current chuck (control_03): 176 ... 3182 rpm, ramps <= 1000 rpm/s
 #define PROG_MAX_STEPS      5
 #define RPM_SET_MIN         180
 #define RPM_SET_MAX         3200
@@ -22,9 +22,9 @@
 #define TIME_SET_MAX        3600      // s
 
 typedef struct {
-    uint16_t rpm;       // velocidad objetivo [rpm]
-    uint16_t accel;     // rampa para llegar a esta velocidad [rpm/s] (subida o bajada)
-    uint16_t time_s;    // tiempo a velocidad constante [s], cuenta desde que la rampa llega
+    uint16_t rpm;       // target speed [rpm]
+    uint16_t accel;     // ramp used to reach this speed [rpm/s] (up or down)
+    uint16_t time_s;    // time at constant speed [s], counted from the moment the ramp arrives
 } prog_step_t;
 
 typedef struct {
@@ -33,52 +33,52 @@ typedef struct {
 } program_t;
 
 typedef enum {
-    PH_IDLE = 0,    // standby: motor apagado, ESC armado
-    PH_START,       // golpe de arranque (sin sensores el motor necesita un empujón)
-    PH_RAMP,        // rampa hacia la velocidad del paso
-    PH_HOLD,        // velocidad constante, contando el tiempo del paso
-    PH_BRAKE,       // frenado final (rampa a 0 y luego parada por inercia)
-    PH_FAULT,       // error: motor detenido por seguridad
+    PH_IDLE = 0,    // standby: motor off, ESC armed
+    PH_START,       // start kick (a sensorless motor needs a push)
+    PH_RAMP,        // ramp towards the step speed
+    PH_HOLD,        // constant speed, counting the step time
+    PH_BRAKE,       // final braking (ramp to 0, then coasting to a stop)
+    PH_FAULT,       // fault: motor stopped for safety
 } motor_phase_t;
 
 typedef enum {
     FLT_NONE = 0,
-    FLT_NO_START,   // no arrancó tras varios intentos
-    FLT_OVERSPEED,  // rpm medida imposible (> RPM_ABORT)
-    FLT_LID,        // se abrió la tapa durante el giro
+    FLT_NO_START,   // did not start after several attempts
+    FLT_OVERSPEED,  // impossible measured rpm (> RPM_ABORT)
+    FLT_LID,        // the lid was opened while spinning
 } motor_fault_t;
 
 typedef struct {
     motor_phase_t phase;
     motor_fault_t fault;
-    bool     aborted;       // el último ciclo se detuvo con STOP (no terminó solo)
-    uint8_t  step;          // paso actual (0..n_steps-1)
+    bool     aborted;       // the last cycle was stopped with STOP (it did not finish on its own)
+    uint8_t  step;          // current step (0..n_steps-1)
     uint8_t  n_steps;
-    float    target;        // velocidad objetivo del paso [rpm]
-    float    ref;           // referencia de la rampa [rpm]
-    float    rpm;           // velocidad medida (filtrada) [rpm]
-    uint16_t thr;           // throttle DShot enviado
-    uint32_t hold_ms;       // tiempo transcurrido a velocidad constante en este paso
-    uint32_t hold_total_ms; // tiempo programado del paso
-    uint32_t run_ms;        // tiempo desde que se pulsó INICIAR
+    float    target;        // target speed of the step [rpm]
+    float    ref;           // ramp reference [rpm]
+    float    rpm;           // measured speed (filtered) [rpm]
+    uint16_t thr;           // DShot throttle sent
+    uint32_t hold_ms;       // time elapsed at constant speed in this step
+    uint32_t hold_total_ms; // programmed time of the step
+    uint32_t run_ms;        // time since INICIAR (start) was pressed
 } motor_status_t;
 
-// Inicializa DShot, sensor y la tarea de control. Bloquea ~3 s mientras arma el ESC.
+// Initializes DShot, the sensor and the control task. Blocks for ~3 s while the ESC arms.
 void motor_init(void);
 
-// Inicia un ciclo. Devuelve false si no se puede (ya está girando, error pendiente, tapa abierta).
+// Starts a cycle. Returns false if it cannot (already spinning, pending fault, lid open).
 bool motor_start(const program_t *p);
 
-// Pide detener el ciclo actual (frena con rampa y luego por inercia).
+// Requests a stop of the current cycle (ramp braking, then coasting).
 void motor_stop(void);
 
-// Borra un error ya mostrado al usuario (vuelve a standby).
+// Clears a fault already shown to the user (back to standby).
 void motor_clear_fault(void);
 
 void motor_get_status(motor_status_t *s);
 
-// true si hay interruptor de tapa configurado y la tapa está abierta
+// true if a lid switch is configured and the lid is open
 bool motor_lid_open(void);
 
-// Tiempo aproximado total de un programa (rampas + tiempos + frenado) [s]
+// Approximate total duration of a program (ramps + times + braking) [s]
 uint32_t program_estimate_s(const program_t *p);

@@ -6,7 +6,7 @@ sdkconfig.old
 *.elf
 *.map
 
-# Editor y sistema
+# Editor and system
 .vscode/
 .devcontainer/
 desktop.ini
@@ -25,5 +25,5 @@ venv/
 *.autosave
 slprj/
 
-# Artículos de terceros: no se redistribuyen
+# Third-party papers: not redistributed
 references/

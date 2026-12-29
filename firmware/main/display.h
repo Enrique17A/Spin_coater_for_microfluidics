@@ -1,8 +1,8 @@
 /*
- * display.h — OLED SH1107 128x128 por I2C (GME128128-01-IIC) con un framebuffer propio.
+ * display.h — 128x128 SH1107 OLED over I2C (GME128128-01-IIC) with its own framebuffer.
  *
- * Se dibuja en memoria (display_clear, display_text, ...) y luego display_flush() envía el cuadro
- * completo (2 KB, ~50 ms a 400 kHz). Llamar SOLO desde la tarea de la interfaz, nunca desde el lazo.
+ * Drawing happens in memory (display_clear, display_text, ...) and display_flush() then sends the
+ * full frame (2 KB, ~50 ms at 400 kHz). Call it ONLY from the interface task, never from the loop.
  */
 #pragma once
 
@@ -21,7 +21,7 @@ void display_fill_rect(int x, int y, int w, int h, bool on);
 void display_rect(int x, int y, int w, int h, bool on);
 void display_hline(int x, int y, int w, bool on);
 
-// Texto con fuente 5x7 (celda 6x8) escalada por "scale". inv = texto apagado sobre fondo encendido.
+// Text in the 5x7 font (6x8 cell) scaled by "scale". inv = dark text on a lit background.
 void display_text(int x, int y, const char *s, int scale, bool inv);
 int  display_text_width(const char *s, int scale);
 void display_text_center(int y, const char *s, int scale, bool inv);

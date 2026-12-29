@@ -1,8 +1,8 @@
 /*
- * display.c — OLED SH1107 128x128 por I2C, con la misma configuración que funcionó en el ejemplo
- * i2c_oled de ESP-IDF, pero sin LVGL: framebuffer de 2 KB + fuente 5x7.
+ * display.c — 128x128 SH1107 OLED over I2C, with the same configuration that worked in the ESP-IDF
+ * i2c_oled example, but without LVGL: 2 KB framebuffer + 5x7 font.
  *
- * Formato del framebuffer (el mismo que usaba el ejemplo): páginas de 8 filas,
+ * Framebuffer format (the one used by the example): pages of 8 rows,
  *   byte = fb[(y / 8) * 128 + x],  bit = y % 8
  */
 #include <string.h>
@@ -22,11 +22,11 @@
 #define OLED_I2C_ADDR       0x3C
 #define OLED_CLK_HZ         (400 * 1000)
 
-// El ejemplo llamaba esp_lcd_panel_invert_color(panel, true) para el SH1107.
-// Si ves la pantalla en negativo (fondo encendido, letras apagadas), cambia esto a 0.
+// The example called esp_lcd_panel_invert_color(panel, true) for the SH1107.
+// If the display looks inverted (lit background, dark letters), change this to 0.
 #define OLED_INVERT         1
-// Desplazamiento del chip (comando 0xD3). El driver usa 0x60 por defecto (pantallas 64x128).
-// Para la 128x128: 0. Si queda corrida, prueba 0x20, 0x40 o 0x60.
+// Chip offset (command 0xD3). The driver uses 0x60 by default (64x128 displays).
+// For the 128x128: 0. If the image is shifted, try 0x20, 0x40 or 0x60.
 #define OLED_OFFSET         0x00
 
 static const char *TAG = "OLED";
@@ -126,10 +126,10 @@ static void draw_char(int x, int y, char c, int scale, bool inv)
     if (c < FONT_FIRST || c > FONT_LAST) c = '?';
     const uint8_t *g = FONT5X7[c - FONT_FIRST];
     for (int col = 0; col < 6; col++) {
-        uint8_t bits = (col < FONT_W) ? g[col] : 0;     // columna 6 = espacio entre letras
+        uint8_t bits = (col < FONT_W) ? g[col] : 0;     // column 6 = gap between letters
         for (int row = 0; row < 8; row++) {
             bool on = ((bits >> row) & 1) != inv;
-            if (!on && !inv) continue;                  // fondo normal: no borrar lo que hay debajo
+            if (!on && !inv) continue;                  // normal background: do not erase what is underneath
             display_fill_rect(x + col * scale, y + row * scale, scale, scale, on);
         }
     }
@@ -138,7 +138,7 @@ static void draw_char(int x, int y, char c, int scale, bool inv)
 int display_text_width(const char *s, int scale)
 {
     int n = (int)strlen(s);
-    return n > 0 ? n * 6 * scale - scale : 0;   // sin el espacio final
+    return n > 0 ? n * 6 * scale - scale : 0;   // without the trailing gap
 }
 
 void display_text(int x, int y, const char *s, int scale, bool inv)

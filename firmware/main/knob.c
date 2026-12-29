@@ -1,8 +1,8 @@
 /*
- * knob.c — Encoder rotatorio tipo KY-040 (CLK, DT, SW)
+ * knob.c — KY-040 rotary encoder (CLK, DT, SW)
  *
- * El giro lo cuenta el periférico PCNT en cuadratura (x4) con filtro de glitches: no se pierden pasos
- * aunque la tarea de la interfaz esté ocupada dibujando. El botón se lee por sondeo con antirrebote.
+ * Rotation is counted by the PCNT peripheral in quadrature (x4) with a glitch filter: no steps are lost
+ * even if the interface task is busy drawing. The button is polled, with debouncing.
  */
 #include "freertos/FreeRTOS.h"
 #include "esp_timer.h"
@@ -11,14 +11,14 @@
 #include "knob.h"
 
 /* =========================== HARDWARE =========================== */
-#define KNOB_PIN_CLK        25        // "CLK" o "A"
-#define KNOB_PIN_DT         26        // "DT"  o "B"
-#define KNOB_PIN_SW         27        // botón, a GND al pulsar
-#define KNOB_COUNTS_DETENT  4         // flancos por clic (KY-040: 4). Si cada clic avanza 2, pon 2... o 1 si avanza 4.
-#define KNOB_REVERSE        0         // 1 si derecha baja en vez de subir
+#define KNOB_PIN_CLK        25        // "CLK" or "A"
+#define KNOB_PIN_DT         26        // "DT"  or "B"
+#define KNOB_PIN_SW         27        // button, to GND when pressed
+#define KNOB_COUNTS_DETENT  4         // edges per detent (KY-040: 4). If each detent advances 2, set 2... or 1 if it advances 4.
+#define KNOB_REVERSE        0         // 1 if turning right decreases instead of increasing
 
-#define KNOB_FAST_MS        60        // clics más seguidos que esto => "rápido"
-#define KNOB_DEBOUNCE_N     2         // lecturas iguales seguidas para aceptar el botón
+#define KNOB_FAST_MS        60        // detents closer together than this => "fast"
+#define KNOB_DEBOUNCE_N     2         // equal consecutive readings needed to accept the button
 #define KNOB_LONG_MS        800
 
 static pcnt_unit_handle_t s_unit = NULL;
@@ -40,13 +40,13 @@ void knob_init(void)
     ESP_ERROR_CHECK(pcnt_new_channel(s_unit, &a_cfg, &ch_a));
     ESP_ERROR_CHECK(pcnt_new_channel(s_unit, &b_cfg, &ch_b));
 
-    // Decodificación en cuadratura x4 (igual que el ejemplo rotary_encoder de ESP-IDF)
+    // x4 quadrature decoding (same as the ESP-IDF rotary_encoder example)
     ESP_ERROR_CHECK(pcnt_channel_set_edge_action(ch_a, PCNT_CHANNEL_EDGE_ACTION_DECREASE, PCNT_CHANNEL_EDGE_ACTION_INCREASE));
     ESP_ERROR_CHECK(pcnt_channel_set_level_action(ch_a, PCNT_CHANNEL_LEVEL_ACTION_KEEP, PCNT_CHANNEL_LEVEL_ACTION_INVERSE));
     ESP_ERROR_CHECK(pcnt_channel_set_edge_action(ch_b, PCNT_CHANNEL_EDGE_ACTION_INCREASE, PCNT_CHANNEL_EDGE_ACTION_DECREASE));
     ESP_ERROR_CHECK(pcnt_channel_set_level_action(ch_b, PCNT_CHANNEL_LEVEL_ACTION_KEEP, PCNT_CHANNEL_LEVEL_ACTION_INVERSE));
 
-    // El KY-040 suele traer pull-ups de 10 kΩ en CLK/DT; los internos no estorban
+    // The KY-040 usually has 10 kΩ pull-ups on CLK/DT; the internal ones do no harm
     ESP_ERROR_CHECK(gpio_set_pull_mode(KNOB_PIN_CLK, GPIO_PULLUP_ONLY));
     ESP_ERROR_CHECK(gpio_set_pull_mode(KNOB_PIN_DT,  GPIO_PULLUP_ONLY));
 
@@ -68,7 +68,7 @@ int knob_get_steps(bool *fast)
     pcnt_unit_get_count(s_unit, &cnt);
     s_acc += cnt - s_last;
     s_last = cnt;
-    if (cnt > 5000 || cnt < -5000) {      // lejos del límite del contador
+    if (cnt > 5000 || cnt < -5000) {      // far from the counter limit
         pcnt_unit_clear_count(s_unit);
         s_last = 0;
     }
@@ -88,7 +88,7 @@ int knob_get_steps(bool *fast)
 
 btn_event_t knob_get_button(void)
 {
-    static bool stable = false;        // true = pulsado
+    static bool stable = false;        // true = pressed
     static int same = 0;
     static int64_t t_down = 0;
     static bool long_sent = false;
@@ -100,10 +100,10 @@ btn_event_t knob_get_button(void)
         if (++same >= KNOB_DEBOUNCE_N) {
             stable = raw;
             same = 0;
-            if (stable) {                    // se acaba de pulsar
+            if (stable) {                    // just pressed
                 t_down = now;
                 long_sent = false;
-            } else if (!long_sent) {         // se acaba de soltar
+            } else if (!long_sent) {         // just released
                 return BTN_SHORT;
             }
         }

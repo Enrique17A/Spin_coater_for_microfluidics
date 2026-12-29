@@ -1,11 +1,11 @@
-# Firmware de identificación
+# Identification firmware
 
-Ejecuta ensayos en lazo abierto (curva estática, escalones y PRBS) y envía los datos por USB. Proyecto de ESP-IDF v6.1.
+Runs open-loop tests (static curve, steps and PRBS) and sends the data over USB. ESP-IDF v6.1 project.
 
 > [!IMPORTANT]
-> Aquí el sensor está en el **GPIO 4**. En el firmware final está en el GPIO 32. Cambia `SENSOR_GPIO` en `main/Caracterizacion_2.c` si usas la conexión final.
+> Here the sensor is on **GPIO 4**. In the final firmware it is on GPIO 32. Change `SENSOR_GPIO` in `main/Caracterizacion_2.c` if you use the final wiring.
 
-Usa el `capture.py` de esta carpeta: el de `tools/` espera las columnas del firmware final.
+Use the `capture.py` in this folder: the one in `tools/` expects the columns of the final firmware.
 
 ```bash
 python capture.py COM5 static_04.csv

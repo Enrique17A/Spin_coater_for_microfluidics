@@ -1,68 +1,68 @@
 # Hardware
 
-![Diagrama del sistema](img/diagrama_sistema.png)
+![System diagram](img/system_diagram.png)
 
-## Componentes
+## Components
 
-| Componente | Modelo o especificación | Cantidad |
+| Component | Model or specification | Quantity |
 |---|---|---|
-| Motor BLDC | SunnySky 1250 KV, 14 polos | 1 |
-| ESC | F45A con firmware AM32, 3–6S, DShot600 | 1 |
-| Microcontrolador | ESP32-WROOM-32 | 1 |
-| Pantalla | OLED 1.5" 128×128, SH1107, I2C | 1 |
-| Perilla | Encoder rotatorio KY-040 con pulsador | 1 |
-| Buzzer | Módulo activo de 3 pines | 1 |
-| Sensor de velocidad | Optoacoplador de ranura | 1 |
-| Disco encoder | 30 ranuras, impreso en resina y pintado de negro | 1 |
-| Resistencia | 4.7 kΩ (pull-up del sensor a 3.3 V) | 1 |
-| Capacitor | 1 nF (filtro del sensor a GND) | 1 |
-| Fuente del motor | 11.1 V, límite de 3 A | 1 |
-| Alimentación del ESP32 | 5 V por USB | 1 |
+| BLDC motor | SunnySky 1250 KV, 14 poles | 1 |
+| ESC | F45A with AM32 firmware, 3–6S, DShot600 | 1 |
+| Microcontroller | ESP32-WROOM-32 | 1 |
+| Display | 1.5" OLED, 128×128, SH1107, I2C | 1 |
+| Knob | KY-040 rotary encoder with push button | 1 |
+| Buzzer | 3-pin active module | 1 |
+| Speed sensor | Slotted optocoupler | 1 |
+| Encoder disc | 30 slots, resin printed and painted black | 1 |
+| Resistor | 4.7 kΩ (sensor pull-up to 3.3 V) | 1 |
+| Capacitor | 1 nF (sensor filter to GND) | 1 |
+| Motor supply | 11.1 V, 3 A limit | 1 |
+| ESP32 supply | 5 V over USB | 1 |
 
-Pendiente: costos, proveedores, planos del chuck y de la carcasa, y archivos STL.
+Pending: costs, suppliers, chuck and enclosure drawings, and STL files.
 
-<!-- FOTO 2: sube docs/img/electronica.jpg y quita las marcas de comentario
-![Electrónica](img/electronica.jpg)
+<!-- PHOTO 2: upload docs/img/electronics.jpg and remove the comment marks
+![Electronics](img/electronics.jpg)
 -->
 
-## Conexiones del ESP32
+## ESP32 connections
 
-| Función | GPIO | Notas |
+| Function | GPIO | Notes |
 |---|---|---|
-| Señal del ESC | 18 | DShot600 por RMT |
-| Sensor óptico | 32 | MCPWM capture; pull-up de 4.7 kΩ a 3.3 V y 1 nF a GND |
-| OLED SDA | 21 | I2C, dirección 0x3C, 400 kHz |
+| ESC signal | 18 | DShot600 over RMT |
+| Optical sensor | 32 | MCPWM capture; 4.7 kΩ pull-up to 3.3 V and 1 nF to GND |
+| OLED SDA | 21 | I2C, address 0x3C, 400 kHz |
 | OLED SCL | 22 | |
-| Perilla CLK | 25 | cuadratura leída por PCNT |
-| Perilla DT | 26 | |
-| Perilla SW | 27 | a GND al pulsar |
+| Knob CLK | 25 | quadrature read by PCNT |
+| Knob DT | 26 | |
+| Knob SW | 27 | to GND when pressed |
 | Buzzer | 23 | |
-| Interruptor de tapa | no instalado | se habilita con `LID_GPIO` en `motor_ctrl.c` |
+| Lid switch | not installed | enabled with `LID_GPIO` in `motor_ctrl.c` |
 
-- El GND del ESC, el del ESP32 y el del sensor deben ser común.
-- Lleva el cable del sensor trenzado con GND y separado de las fases del motor.
-- Con una fuente externa de 5 V se observaron reinicios del ESP32; por USB funciona bien.
+- The ESC, the ESP32 and the sensor must share a common GND.
+- Twist the sensor cable with GND and keep it away from the motor phases.
+- With an external 5 V supply the ESP32 was seen to reset; over USB it works well.
 
-<!-- FIGURA 3: sube docs/img/esquematico.png y quita las marcas de comentario
-![Esquemático](img/esquematico.png)
+<!-- FIGURE 3: upload docs/img/schematic.png and remove the comment marks
+![Schematic](img/schematic.png)
 -->
 
-## Configuración del ESC (AM32)
+## ESC configuration (AM32)
 
-| Parámetro | Valor |
+| Parameter | Value |
 |---|---|
-| Variable PWM | desactivado |
-| Frecuencia PWM | 24 kHz |
-| Complementary PWM | activado |
+| Variable PWM | off |
+| PWM frequency | 24 kHz |
+| Complementary PWM | on |
 | Running brake level | 10 |
-| Brake on stop | desactivado |
-| Sinusoidal startup | desactivado |
+| Brake on stop | off |
+| Sinusoidal startup | off |
 | Motor KV | 1220 |
-| Polos | 14 |
+| Poles | 14 |
 | Timing | 15° |
 
-El PWM variable deformaba la curva estática: compara `static_01.csv` (activado) con `static_02_nvpwm.csv` (desactivado) en [`data/identificacion`](../data/identificacion).
+Variable PWM distorted the static curve: compare `static_01.csv` (on) with `static_02_nvpwm.csv` (off) in [`data/identification`](../data/identification).
 
-<!-- FIGURA 4: sube docs/img/am32.png (captura del configurador) y quita las marcas de comentario
-![Configuración AM32](img/am32.png)
+<!-- FIGURE 4: upload docs/img/am32.png (screenshot of the configurator) and remove the comment marks
+![AM32 configuration](img/am32.png)
 -->

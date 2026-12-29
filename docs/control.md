@@ -1,73 +1,73 @@
-# Identificación y control de velocidad
+# Speed identification and control
 
-Entrada: throttle DShot (48 a 2047). Salida: velocidad en rpm. Periodo de muestreo: 10 ms. El desarrollo completo en MATLAB, con sus gráficas, está en [identificacion_planta.pdf](identificacion_planta.pdf).
+Input: DShot throttle (48 to 2047). Output: speed in rpm. Sampling period: 10 ms. The complete MATLAB work, with its plots, is in [plant_identification.pdf](plant_identification.pdf) (in Spanish).
 
-## 1. Medición de velocidad
+## 1. Speed measurement
 
-El sensor genera 30 pulsos por vuelta. El periodo entre pulsos se mide con MCPWM capture a 80 MHz. El firmware final promedia la última vuelta completa, con una ventana máxima de 50 ms, y aplica una mediana de 3 muestras. Promediar la vuelta cancela los errores de posición de las ranuras y la excentricidad del disco. También se descartan los pulsos que llegan antes de la mitad del periodo anterior.
+The sensor produces 30 pulses per revolution. The period between pulses is measured with MCPWM capture at 80 MHz. The final firmware averages the last full revolution, with a maximum window of 50 ms, and applies a median of 3 samples. Averaging over the revolution cancels the slot position errors and the disc eccentricity. Pulses that arrive before half of the previous period are also discarded.
 
-## 2. Curva estática
+## 2. Static curve
 
-![Curva estática](img/curva_estatica.png)
+![Static curve](img/static_curve.png)
 
-- Zona lineal con chuck (throttle 80–460): rpm ≈ 6.46·throttle − 70.8.
-- Con chuck hay una irregularidad cerca de 3000 rpm y un estancamiento alrededor de 3700 rpm.
-- Sin chuck ninguna de las dos aparece hasta 4670 rpm (throttle 700).
+- Linear zone with chuck (throttle 80–460): rpm ≈ 6.46·throttle − 70.8.
+- With the chuck there is an irregularity near 3000 rpm, and the speed levels off around 3700 rpm.
+- Without the chuck neither appears up to 4670 rpm (throttle 700).
 
-## 3. Modelo dinámico
+## 3. Dynamic model
 
-Se aplicaron escalones pequeños alrededor de varios puntos de operación y se ajustó a cada uno un modelo de primer orden con retardo. El modelo nominal es la mediana de los 15 escalones con ajuste mayor al 50 % en la zona de throttle 100–400:
+Small steps were applied around several operating points, and a first-order model with delay was fitted to each one. The nominal model is the median of the 15 steps with a fit above 50 % in the 100–400 throttle zone:
 
 ```
 G(s)  = 6.766 · e^(−0.009 s) / (0.300 s + 1)
 Gd(z) = z^-1 · (0.03245 z + 0.1897) / (z − 0.9672)      Ts = 0.01 s
 ```
 
-La planta no es lineal en todo el rango. Cerca de 500 rpm la ganancia sube a unas 10 rpm/unidad y la constante de tiempo a 1 s; en la zona alta la ganancia baja a 3.4–4.2 rpm/unidad.
+The plant is not linear over the whole range. Near 500 rpm the gain rises to about 10 rpm/unit and the time constant to 1 s; in the high zone the gain drops to 3.4–4.2 rpm/unit.
 
-## 4. Controlador
+## 4. Controller
 
-![Lazo de control](img/lazo_control.png)
+![Control loop](img/control_loop.png)
 
 ```
-u = tabla(ref) + 0.09 · dref/dt + Kp · e + I
+u = table(ref) + 0.09 · dref/dt + Kp · e + I
 Kp = 0.3337     Ki = 1.2119     50 ≤ u ≤ 720
 ```
 
-- **PI:** calculado con `pidTuner` sobre Gd(z). Margen de fase de 81.9°, margen de ganancia de 24 dB.
-- **Feedforward estático:** tabla rpm → throttle interpolada, obtenida de la curva estática.
-- **Feedforward de aceleración:** compensa la inercia durante las rampas.
-- **Anti-windup:** el integrador se congela mientras la salida está saturada en el sentido del error.
-- **Arranque:** el motor no tiene sensores internos, así que recibe un impulso de throttle 160 hasta superar 250 rpm, con 3 intentos.
+- **PI:** calculated with `pidTuner` on Gd(z). Phase margin of 81.9°, gain margin of 24 dB.
+- **Static feedforward:** interpolated rpm → throttle table, obtained from the static curve.
+- **Acceleration feedforward:** compensates for the inertia during ramps.
+- **Anti-windup:** the integrator is frozen while the output is saturated in the direction of the error.
+- **Start:** the motor has no internal sensors, so it receives a kick of throttle 160 until it exceeds 250 rpm, with 3 attempts.
 
-![Evolución del control](img/evolucion_control.png)
+![Evolution of the control](img/control_evolution.png)
 
-La misma receta de 10 pasos con las tres versiones del control. El eje del error está recortado a ±250 rpm; lo superan la bajada a 2000 rpm/s, cerca del segundo 62, en las dos primeras versiones, y el frenado final en las tres. El firmware final limita la rampa a 1000 rpm/s.
+The same 10-step recipe with the three versions of the control. The error axis is clipped at ±250 rpm; the ramp down at 2000 rpm/s, near second 62, exceeds it in the first two versions, and the final braking does so in all three. The final firmware limits the ramp to 1000 rpm/s.
 
-## 5. Estabilidad y banda a evitar
+## 5. Stability and band to avoid
 
-![Estabilidad](img/estabilidad_banda.png)
+![Stability](img/band_stability.png)
 
-A 3000 rpm aparece una oscilación con periodo de 2 a 3 s que crece durante la corrida, hasta 88 rpm sobre la consigna. A 2600 y 3200 rpm la desviación estándar es de 0.6 rpm.
+At 3000 rpm an oscillation with a period of 2 to 3 s appears and grows during the run, up to 88 rpm above the setpoint. At 2600 and 3200 rpm the standard deviation is 0.6 rpm.
 
-## 6. Seguridad en el firmware
+## 6. Safety in the firmware
 
-| Condición | Respuesta |
+| Condition | Response |
 |---|---|
-| Velocidad medida mayor a 5000 rpm | corte del throttle en 2 s y error en pantalla |
-| Motor detenido 0.5 s durante el giro | nuevo impulso de arranque |
-| 3 arranques fallidos | error en pantalla |
-| Tapa abierta (si se instala el interruptor) | corte y error |
+| Measured speed above 5000 rpm | throttle ramped down in 2 s and error on the display |
+| Motor stopped for 0.5 s while running | new start kick |
+| 3 failed starts | error on the display |
+| Lid open (if the switch is installed) | throttle ramped down and error |
 
-## Reproducir el análisis
+## Reproducing the analysis
 
 ```matlab
-run('matlab/configurar_rutas.m')   % agrega los datos a la ruta
-cd data/identificacion
-identificacion                     % requiere System Identification y Control System Toolbox
-cd ../corridas
-plot_control                       % una corrida y comparación de todas
-plot_receta                        % receta de 10 pasos de data/control
+run('matlab/setup_paths.m')        % adds the data to the path
+cd data/identification
+identification                     % requires System Identification and Control System Toolbox
+cd ../runs
+plot_control                       % one run and comparison of all of them
+plot_recipe                        % 10-step recipe in data/control
 ```
 
-Las figuras de esta página se regeneran con `python tools/generar_figuras.py`.
+The live scripts (`.mlx`) are commented in Spanish. The figures on this page are regenerated with `python tools/generate_figures.py`.

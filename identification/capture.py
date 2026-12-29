@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-capture.py — captura el experimento de identificación del spin coater a CSV.
+capture.py — saves the serial output of the spin coater to a CSV file.
 
-Uso:
+Usage:
     python capture.py COM5 static_01.csv            # Windows
     python capture.py /dev/ttyUSB0 steps_01.csv --baud 921600
 
-Por defecto resetea el ESP32 al abrir el puerto (vía RTS->EN) para que la captura
-empiece desde el arranque. Usa --no-reset si prefieres pulsar EN a mano.
+By default it resets the ESP32 when opening the port (through RTS->EN) so that the capture
+starts at boot. Use --no-reset if you prefer to press EN by hand.
 """
 import argparse
 import sys
@@ -22,21 +22,21 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--no-reset", action="store_true")
-    ap.add_argument("--timeout", type=float, default=600, help="seg. máximos de captura")
+    ap.add_argument("--timeout", type=float, default=600, help="maximum capture time [s]")
     args = ap.parse_args()
 
     ser = serial.Serial()
     ser.port = args.port
     ser.baudrate = args.baud
     ser.timeout = 1
-    ser.dtr = False          # evita que al abrir quede en modo bootloader
+    ser.dtr = False          # keeps the board from entering bootloader mode on open
     ser.rts = False
     ser.open()
 
     if not args.no_reset:
         ser.rts = True       # EN = 0
         time.sleep(0.1)
-        ser.rts = False      # EN = 1 -> arranque normal
+        ser.rts = False      # EN = 1 -> normal boot
     ser.reset_input_buffer()
 
     n = 0
@@ -52,7 +52,7 @@ def main():
                 line = raw.decode("utf-8", errors="replace").strip()
                 if line.startswith("#"):
                     print(line)
-                    meta.write(line + "\n")      # metadatos aparte: el CSV queda limpio
+                    meta.write(line + "\n")      # metadata goes to its own file: the CSV stays clean
                 elif line.startswith("H,"):
                     f.write(line[2:] + "\n")        # k,t_us,seg,thr,rpm,edges
                     got_header = True
@@ -61,19 +61,19 @@ def main():
                     n += 1
                     if n % 100 == 0:
                         p = line.split(",")
-                        print(f"\r{n:6d} muestras | seg {p[3]:>4} | thr {p[4]:>5} | rpm {float(p[5]):8.1f}",
+                        print(f"\r{n:6d} samples | seg {p[3]:>4} | thr {p[4]:>5} | rpm {float(p[5]):8.1f}",
                               end="", flush=True)
                 elif line.startswith("END"):
                     drops = line.split(",")[1] if "," in line else "?"
-                    print(f"\nFin. {n} muestras, {drops} descartadas en el ESP32.")
+                    print(f"\nDone. {n} samples, {drops} dropped on the ESP32.")
                     break
                 else:
-                    print(line)                      # logs ESP_LOG, errores, etc.
+                    print(line)                      # ESP_LOG output, errors, etc.
                     meta.write(line + "\n")
         except KeyboardInterrupt:
-            print("\nInterrumpido por el usuario — el CSV parcial queda guardado.")
+            print("\nInterrupted by the user — the partial CSV has been saved.")
     ser.close()
-    print(f"Guardado en {args.out}")
+    print(f"Saved to {args.out}")
 
 
 if __name__ == "__main__":
