@@ -264,10 +264,12 @@ def fig_wiring():
         pin(y, True, g, n, 28)
 
     module(88, 50, 20, "SH1107 OLED (0x3C)")
-    for y, g, n in ((64, "GPIO 21", "SDA"), (60, "GPIO 22", "SCL"), (56, "3V3", "VCC"), (52, "GND", "GND")):
+    for y, g, n in ((64, "GPIO 21", "SDA"), (60, "GPIO 22", "SCL"), (56, "5V", "VCC"), (52, "GND", "GND")):
         pin(y, False, g, n, 88)
-    module(88, 33, 13, "Active buzzer")
-    pin(39.5, False, "GPIO 23", "I/O", 88); pin(35.5, False, "GND", "GND", 88)
+    module(88, 31, 16, "Active buzzer")
+    pin(41, False, "GPIO 23", "I/O", 88); pin(37, False, "3V3", "VCC", 88); pin(33, False, "GND", "GND", 88)
+    ax.add_patch(plt.Rectangle((76.5, 40.2), 4, 1.6, fc="white", ec=GRAY, lw=1.2, zorder=3))
+    ax.text(78.5, 43, "47 Ω", fontsize=8, ha="center", va="center", color=GRAY)
     module(88, 14, 14, "F45A ESC (AM32)")
     pin(21.5, False, "GPIO 18", "signal (DShot600)", 88, BLUE); pin(17, False, "GND", "GND", 88)
     box(ax, 84, 1, 14, 8, "11.1 V supply\n(3 A limit)", fs=8.5); box(ax, 101, 1, 14, 8, "BLDC motor", fs=8.5)

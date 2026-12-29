@@ -1,6 +1,6 @@
 # Figures
 
-The seven PNG figures are generated with `python tools/generate_figures.py`. `pi_tuner_v1.jpg` is a MATLAB screenshot.
+The seven PNG figures are generated with `python tools/generate_figures.py`. The rest are screenshots or exports: `pi_tuner_v1.jpg` (MATLAB), `schematic.png` and `schematic_full.png` (EasyEDA), `am32.png` (AM32 Configurator) and `display.png` (renderings of the screens).
 
 ## Photos to add
 
@@ -10,6 +10,3 @@ Upload each file to this folder with the name given below. Then open the documen
 |---|---|---|---|
 | 1 | `device.jpg` | assembled device, general view | `README.md` |
 | 2 | `electronics.jpg` | ESP32, ESC and wiring | `docs/hardware.md` |
-| 3 | `schematic.png` | electrical schematic | `docs/hardware.md` |
-| 4 | `am32.png` | screenshot of the AM32 configurator | `docs/hardware.md` |
-| 5 | `display.jpg` | OLED display with the menu or running | `docs/usage.md` |

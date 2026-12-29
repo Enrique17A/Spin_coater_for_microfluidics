@@ -11,9 +11,9 @@
 
 To stop it while spinning, press the knob.
 
-<!-- PHOTO 5: upload docs/img/display.jpg and remove the comment marks
-![Display](img/display.jpg)
--->
+![Screens of the interface](img/display.png)
+
+Renderings of the main screens. Top row: start-up, menu, editing a value, start selected and confirmation. Bottom row: holding the speed, ramping, finished, error and lid warning. The values are examples.
 
 ## On-screen text
 
